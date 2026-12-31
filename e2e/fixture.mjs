@@ -4,9 +4,10 @@ export function aircraft(n = 300) {
   const T = [['B77W', 'A5', 'BOEING 777-300ER'], ['A20N', 'A3', 'AIRBUS A-320neo'], ['C17', 'A5', 'BOEING C-17 Globemaster 3'], ['EC45', 'A7', 'AIRBUS HELICOPTERS EC-145 with a very long description that never ends']];
   return Array.from({ length: n }, (_, i) => { const [t, category, desc] = T[i % 4]; return { hex: (0x738000 + i * (i % 5 ? 977 : 1)).toString(16), flight: i % 9 ? `ELY${100 + i}` : 'WWWWWWWW', r: i % 7 ? `4X-E${i}` : undefined, t, desc, category, type: 'adsb_icao', dbFlags: i % 4 === 2 ? 1 : 0, alt_baro: i % 11 ? 5000 + (i * 137) % 36000 : 'ground', gs: 120 + (i * 7) % 420, track: (i * 37) % 360, baro_rate: (i % 3 - 1) * 1200, squawk: i === 5 ? '7700' : '2154', nic: i % 13 ? 8 : 0, nac_p: i % 13 ? 9 : 2, lat: 27 + (i * 7919 % 1200) / 100, lon: 32 + (i * 104729 % 2400) / 100, seen_pos: 1 }; });
 }
-export async function mock(page, { mode = 'ok', n = 300, bot = 'demo_bot', tiles = true } = {}) {
+export async function mock(page, { mode = 'ok', n = 300, bot = 'demo_bot', tiles = true, seed = false } = {}) {
   // שרת המפות חינמי, ולכן הבדיקות לא פונות אליו: מוחזרים אריחים ריקים תקינים
   if (tiles) await page.route('https://tiles.openfreemap.org/**', r => { const u = r.request().url(), headers = { 'access-control-allow-origin': '*' }; return u.endsWith('/planet') ? r.fulfill({ headers, json: { tilejson: '3.0.0', tiles: ['https://tiles.openfreemap.org/planet/20261227_test/{z}/{x}/{y}.pbf'], minzoom: 0, maxzoom: 14 } }) : r.fulfill({ headers, body: '', contentType: 'application/x-protobuf' }); });
+  if (!seed) await page.route('**/data/live.json', r => r.fulfill({ json: { t: Date.now(), src: [], planes: [], trails: {} } }));
   await page.route('**/api/**', async r => {
     const p = new URL(r.request().url()).pathname; if (p.endsWith('/telegram/info')) return r.fulfill({ json: { bot } });
     if (p.includes('/photo/')) return r.fulfill({ json: { photos: [] } });

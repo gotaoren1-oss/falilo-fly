@@ -5,5 +5,5 @@ export default {
   proxy: 'https://falilo-skywatch-proxy.gotaoren1.workers.dev',
   // מאגר הנתונים, 'user/repo'. ריק = זיהוי אוטומטי מכתובת GitHub Pages
   repo: '',
-  start: { center: [44, 32.5], zoom: 4.3 },
+  start: { center: [36.5, 33.2], zoom: 5 },
 };

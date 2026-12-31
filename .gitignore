@@ -13,3 +13,4 @@ data/sigmets.json
 e2e/shots/
 test-results/
 package-lock.json
+node_modules

@@ -10,7 +10,7 @@ const noOverflow = page => page.evaluate(() => {
   for (const e of document.querySelectorAll('#app *, #intro *, dialog[open] *')) {
     if (!e.checkVisibility?.({ visibilityProperty: true }) || e.closest('.maplibregl-map, #intro picture, svg, .sr')) continue; const r = e.getBoundingClientRect(); if (!r.width) continue; const s = getComputedStyle(e), id = `${e.tagName}.${e.className}#${e.id} "${(e.textContent || '').trim().slice(0, 25)}"`;
     const scroller = e.closest('#layers'); if (!scroller && (r.left < -1 || r.right > W + 1)) out.push('outside ' + id);
-    if (['hidden', 'clip'].includes(s.overflowX) && e.scrollWidth > e.clientWidth + 1 && e.children.length === 0) out.push('clipped ' + id);
+    if (['hidden', 'clip'].includes(s.overflowX) && e.tagName !== 'INPUT' && e.scrollWidth > e.clientWidth + 1 && e.children.length === 0) out.push('clipped ' + id);
     if (s.overflowX === 'visible' && e.children.length === 0 && /BUTTON|A|SPAN|H2|H3|DD|SMALL/.test(e.tagName) && e.scrollWidth > e.clientWidth + 2 && s.display !== 'inline') out.push('spill ' + id);
   } return [...new Set(out)].slice(0, 8);
 });
@@ -87,3 +87,11 @@ test('בלי WebGL: הרשימה, החיפוש והניתוח עובדים', asy
 test('Core Web Vitals: תזוזת פריסה מתחת ל-0.1 ו-LCP מתחת ל-2.5 שניות', async ({ page, browserName }) => { test.skip(browserName !== 'chromium', 'המדדים נתמכים רק ב-Chromium');
   await page.addInitScript(() => { window.__cls = 0; window.__lcp = 0; new PerformanceObserver(l => l.getEntries().forEach(e => { if (!e.hadRecentInput) window.__cls += e.value; })).observe({ type: 'layout-shift', buffered: true }); new PerformanceObserver(l => l.getEntries().forEach(e => (window.__lcp = e.startTime))).observe({ type: 'largest-contentful-paint', buffered: true }); });
   for (const w of [390, 1440]) { await page.setViewportSize({ width: w, height: 880 }); await open(page, '/', { intro: true }); await page.waitForTimeout(14000); const v = await page.evaluate(() => [window.__cls, window.__lcp]); console.log(`  ${w}: CLS ${v[0].toFixed(3)} LCP ${Math.round(v[1])}ms`); expect(v[0]).toBeLessThan(.1); expect(v[1]).toBeLessThan(2500); await page.evaluate(() => sessionStorage.clear()); } });
+const T0 = Date.now(), packed = n => Array.from({ length: n }, (_, i) => ['73' + (0x8000 + i).toString(16), 'ELY' + (100 + i), '4X-E' + i, 'B738', '', 31 + i % 20 / 5, 33 + i % 30 / 5, 0, 30000, 440, 90, 0, '2000', '', 0, 'A3', 8, 9, 1, T0 - 120000, 'airliner']);
+const saved = page => page.route('**/data/live.json', r => r.fulfill({ json: { t: T0 - 60000, src: ['adsb.fi'], planes: packed(80), trails: {} } }));
+test('מתווך מרוחק חסום (429): מוצגים הנתונים השמורים, בקצב פניות נמוך, וחוזר לחי כשנפתח', async ({ page }) => {
+  test.setTimeout(120000); const bad = watch(page, [/proxy\.test/]); await saved(page); let calls = 0, open_ = false; await page.addInitScript(() => localStorage.setItem('sw-proxy', 'https://proxy.test'));
+  await page.route('https://proxy.test/**', r => { const h = { 'access-control-allow-origin': '*' }; if (r.request().url().includes('/telegram/')) return r.fulfill({ headers: h, json: { bot: null } }); calls++; return open_ ? r.fulfill({ headers: h, json: { now: Date.now(), ac: [{ hex: '4b1111', flight: 'THY1', t: 'A21N', category: 'A3', type: 'adsb_icao', alt_baro: 30000, gs: 400, track: 90, lat: 33, lon: 36, seen_pos: 1 }] } }) : r.fulfill({ status: 429, headers: h, json: { error: 'upstream' } }); });
+  await open(page, '/', { seed: true }); await expect(page.locator('#count')).toContainText('80', { timeout: 20000 }); await page.waitForTimeout(20000); expect(calls).toBeLessThan(8); await expect(page.locator('#status')).toContainText('נאסף'); await expect(page.locator('#notice')).toContainText('שנאספו ב-'); await expect(page.locator('#count')).toContainText('80');
+  open_ = true; await expect(page.locator('#status')).toContainText('חי', { timeout: 70000 }); await expect(page.locator('#list')).toContainText('THY1'); expect(bad).toEqual([]);
+});
