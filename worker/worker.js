@@ -5,7 +5,10 @@
 // גרסה 3: שעון שמפעיל את האוסף, מתג מוות, מטמון שמחזיר נתון ישן כשהמקור חסום, ונקודות /version ו-/health.
 // סודות לא חובה: GITHUB_TOKEN (הפעלת האוסף), ADSBLOL_KEY (מכסה יומית כפולה). משתנה לא חובה: DATA_REPO.
 // משתנים: ALLOWED_ORIGIN, TELEGRAM_TOKEN (סוד), TELEGRAM_CHATS (לא חובה). הוראות ב-README.
-export const VERSION = '3.0.0';
+const VERSION = '3.0.0';
+// Cloudflare מקבל כאן רק ייצוא של פונקציות. ייצוא של טקסט או אובייקט מונע את העלאת ה-Worker
+export const workerVersion = () => VERSION;
+export const alertOptions = () => OPTS;
 const DEFAULT_REPO = 'gotaoren1-oss/falilo-fly';
 const HEX = '[0-9a-fA-F~]{6,7}', N = '-?\\d{1,3}(?:\\.\\d{1,4})?';
 const ROUTES = [
@@ -162,14 +165,14 @@ export function advance(st, a, now) {
   return ev;
 }
 /** באיזו מדינה הנקודה. geo: רשימת {name, rings, bb} */
-export function prepGeo(...fcs) { return fcs.flatMap(fc => fc.features.map(f => { const rings = (f.geometry.type === 'Polygon' ? [f.geometry.coordinates] : f.geometry.coordinates).map(p => p[0]), bb = [180, 90, -180, -90]; for (const r of rings) for (const [x, y] of r) { bb[0] = Math.min(bb[0], x); bb[1] = Math.min(bb[1], y); bb[2] = Math.max(bb[2], x); bb[3] = Math.max(bb[3], y); } return { name: f.properties.he || heName(f.properties.iso), rings, bb }; })).filter(z => z.name); }
-const heName = iso => { try { return iso && new Intl.DisplayNames(['he'], { type: 'region' }).of(iso); } catch { return iso; } };
+export function prepGeo(...fcs) { return fcs.flatMap(fc => fc.features.map(f => { const rings = (f.geometry.type === 'Polygon' ? [f.geometry.coordinates] : f.geometry.coordinates).map(p => p[0]), bb = [180, 90, -180, -90]; for (const r of rings) for (const [x, y] of r) { bb[0] = Math.min(bb[0], x); bb[1] = Math.min(bb[1], y); bb[2] = Math.max(bb[2], x); bb[3] = Math.max(bb[3], y); } return { he: f.properties.he, iso: f.properties.iso, rings, bb, get name() { return this.he ??= heName(this.iso) || ''; } }; })).filter(z => z.he || z.iso); } // השם מחושב רק למדינה שנמצאה, כדי לחסוך זמן מעבד
+let names; const heName = iso => { try { return iso && (names ??= new Intl.DisplayNames(['he'], { type: 'region' })).of(iso); } catch { return iso; } };
 export function countryAt(geo, lat, lon) {
   for (const z of geo) { const b = z.bb; if (lon < b[0] || lon > b[2] || lat < b[1] || lat > b[3]) continue; for (const r of z.rings) { let h = false; for (let i = 0, j = r.length - 1; i < r.length; j = i++) { const [xi, yi] = r[i], [xj, yj] = r[j]; if (yi > lat !== yj > lat && lon < (xj - xi) * (lat - yi) / (yj - yi) + xi) h = !h; } if (h) return z.name; } }
   return '';
 }
 /* סוגי העדכון: l המראה ונחיתה, c מדינות, g שיבושי GPS, r שינוי נתיב. קוד חירום נשלח תמיד */
-export const OPTS = { l: 'המראה ונחיתה', c: 'מעבר מעל מדינה', g: 'שיבושי GPS', r: 'שינוי נתיב' };
+const OPTS = { l: 'המראה ונחיתה', c: 'מעבר מעל מדינה', g: 'שיבושי GPS', r: 'שינוי נתיב' };
 /** כל האירועים מאז הבדיקה הקודמת. ctx: {country, route: טקסט החריגה או ''} */
 export function observe(st, a, now, ctx = {}) {
   const out = [], ev = advance(st, a, now); if (ev) out.push({ k: ev });
@@ -202,7 +205,7 @@ const grab = async u => { try { const r = await fetch(u, { signal: AbortSignal.t
 const sigOf = all => JSON.stringify(Object.entries(all).map(([k, v]) => [k, v.s, v.em, v.hex, v.co, v.g, v.r, v.done, Math.min(v.gb || 0, 2), v.g ? v.gk : 0]));
 export async function tick(env, now = Date.now(), wait = 1150) {
   const all = await read(env, 'state', {}), list = (await read(env, 'list', { watches: [] })).watches, watches = list.filter(w => !all[w.id]?.done); if (!watches.length) return;
-  if (watches.some(w => (w.opts || 'l').includes('c')) && !geoCache) { const [z, w] = await Promise.all([grab(repo(env) + '/main/data/zones.json'), grab(repo(env) + '/main/data/world.json')]); if (z && w) geoCache = prepGeo(z, w); }
+  if (watches.some(w => (w.opts || 'l').includes('c')) && !geoCache) geoCache = await grab(repo(env) + '/main/data/borders.json');
   const fl = watches.some(w => (w.opts || 'l').includes('r')) ? await grab(repo(env) + '/data/flags.json') : null, flags = fl && now - fl.t < 40 * MIN ? fl.f : null;
   const before = sigOf(all), got = new Map(); let low = false;
   for (const id of Object.keys(all)) if (!list.some(w => w.id === id)) delete all[id];

@@ -5,8 +5,9 @@ import { gpsBad, measure, assessZones, gridDiff, inspect, compareRoutes, mergeRo
 import { countryRisk, LEVELS } from './risk.js';
 import { heOf } from './country.js';
 import { explain, isOff, axes, typical, line } from './explain.js';
-import { variants, VERSION, observe, wanted, eventText, prepGeo, countryAt, OPTS } from '../worker/worker.js';
+import { variants, workerVersion, observe, wanted, eventText, prepGeo, countryAt, alertOptions } from '../worker/worker.js';
 import { Sim } from './sim.js';
+const VERSION = workerVersion(), OPTS = alertOptions();
 
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
