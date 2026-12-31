@@ -46,6 +46,8 @@ GitHub מכבה הרצות מתוזמנות במאגר ציבורי אחרי 60 
 
 התזמון של GitHub לא אמין, ולכן ה-Worker הוא השעון.
 
+קודם מעלים את קבצי האתר למאגר, ורק אחר כך את ה-Worker, כי הוא קורא מהמאגר את גבולות המדינות.
+
 1. ב-Cloudflare פותחים את ה-Worker, ושומרים אצלכם עותק של הקוד הקיים.
 2. מדביקים את `worker/worker.js` ולוחצים Deploy.
 3. ב-GitHub: Settings, Developer settings, Fine-grained tokens. מאגר: `falilo-fly` בלבד. הרשאה: **Actions: Read and write** בלבד. בוחרים תאריך תפוגה.

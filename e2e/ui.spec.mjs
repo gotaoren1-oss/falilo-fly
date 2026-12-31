@@ -34,6 +34,8 @@ for (const w of WIDTHS) test(`רוחב ${w}: אין גלישה בשום מסך`,
 
 test('פתיחה: תמונה נכונה לכל מסך, כפתור גלוי מתחת ללוגו, ונסגרת', async ({ page }) => {
   const bad = watch(page); await mock(page);
+  // בודקים כאן מידות בלבד, ולכן מאריכים את הסגירה האוטומטית. היא עצמה נבדקת בבדיקה הבאה
+  await page.addInitScript(() => { const f = window.setTimeout; window.setTimeout = (c, ms, ...a) => f(c, ms === 6000 || ms === 15000 ? 600e3 : ms, ...a); });
   for (const [w, h, kind] of [[320, 568, 'p'], [390, 844, 'p'], [768, 1024, 'p'], [844, 390, 'l'], [1024, 768, 'l'], [1440, 900, 'l'], [1920, 1080, 'l'], [2560, 1080, 'l']]) {
     await page.setViewportSize({ width: w, height: h }); await page.goto('/'); await page.evaluate(() => sessionStorage.clear()); await page.goto('/');
     const img = page.locator('#intro img'); await expect.poll(() => img.evaluate(i => i.complete && i.naturalWidth)).toBeGreaterThan(0); expect(await img.evaluate(i => i.currentSrc)).toContain(`open-${kind}-`);
