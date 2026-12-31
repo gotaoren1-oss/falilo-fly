@@ -7,7 +7,7 @@ import { gzipSync } from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import proxy, { tick, tg, onUpdate } from './worker/worker.js';
 import { writeFile } from 'node:fs/promises';
-import { collect } from './scripts/collect.mjs';
+import { collect, collectWorld } from './scripts/collect.mjs';
 const ROOT = path.dirname(fileURLToPath(import.meta.url)), PORT = process.env.PORT || 8080;
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json; charset=utf-8', '.svg': 'image/svg+xml', '.webp': 'image/webp', '.png': 'image/png', '.jpg': 'image/jpeg', '.woff2': 'font/woff2', '.webmanifest': 'application/manifest+json' };
 // בוט טלגרם מקומי (לא חובה): TELEGRAM_TOKEN=... node server.mjs
@@ -28,7 +28,7 @@ http.createServer(async (req, res) => {
   } catch { res.writeHead(404); res.end('not found'); }
 }).listen(PORT, '127.0.0.1', () => console.log(`http://localhost:${PORT}`));
 if (process.env.COLLECT !== '0') {
-  const run = () => collect(path.join(ROOT, 'data')).then(r => console.log(new Date().toLocaleTimeString(), JSON.stringify(r))).catch(e => console.error('collect:', e.message));
+  const run = () => collect(path.join(ROOT, 'data')).then(r => { collectWorld(path.join(ROOT, 'data')).catch(() => {}); return r; }).then(r => console.log(new Date().toLocaleTimeString(), JSON.stringify(r))).catch(e => console.error('collect:', e.message));
   run(); setInterval(run, 600e3);
 }
 if (env.TELEGRAM_TOKEN) {

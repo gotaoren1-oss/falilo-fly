@@ -13,25 +13,32 @@ import { measure, assessZones, inspect, blockKey, compareRoutes, mergeRoutes, re
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 // מרכזי מעגלים ברדיוס 250 מייל. אפשר להוסיף או להחליף אזורים כאן.
 const AREAS = [[32, 36], [33.5, 43.5], [34.5, 49.5], [30.5, 54], [34, 59], [25, 53], [25.5, 44], [27.5, 32], [39, 37], [41, 46], [40.5, 57], [31, 66], [21, 57]];
+// שאר העולם: לתצוגה בלבד. נשמר בקובץ נפרד ולא משפיע על הניתוח. קצב הפניות מתחת למגבלה של המקור (אחת לשנייה)
+const box = (la0, la1, lo0, lo1) => { const o = []; for (let la = la0; la <= la1; la += 6) for (let lo = lo0, st = 6 / Math.cos(la * Math.PI / 180); lo <= lo1; lo += st) o.push([la, +lo.toFixed(1)]); return o; };
+const WORLD = [...box(38, 62, -8, 40), ...box(27, 51, -122, -68), ...box(20, 26, -106, -78), ...box(10, 28, 70, 90), ...box(1, 19, 98, 122), ...box(24, 42, 104, 142), ...box(-36, -24, 138, 153), ...box(-30, -6, -60, -38), ...box(-34, -26, 20, 32), [-32, 116], [6, 3], [9, 39], [-1, 37], [34, -6], [36, 5], [36, 10], [51, 71], [43, 77], [56, 61], [55, 83], [64, -20], [5, -74], [-12, -77], [-33, -70], [9, -80], [21, -157], [61, -150], [-37, 175]];
 const KEEP = 28 * 86400e3, HOUR = 3600e3, sleep = ms => new Promise(r => setTimeout(r, ms));
 
-export async function collect(dir) {
-  await mkdir(dir, { recursive: true });
+function files(dir) {
   const load = async (f, d) => { try { return JSON.parse(await readFile(path.join(dir, f), 'utf8')); } catch (e) { if (e.code === 'ENOENT') return d; throw e; } };
   const save = async (f, d) => { const p = path.join(dir, f); await writeFile(p + '.tmp', JSON.stringify(d)); await rename(p + '.tmp', p); };
+  return { load, save };
+}
+export async function collect(dir) {
+  await mkdir(dir, { recursive: true });
+  const { load, save } = files(dir);
   const zones = prepZones(JSON.parse(await readFile(path.join(ROOT, 'data/zones.json'), 'utf8')));
 
   const planes = new Map(), sources = new Set(); let failed = 0;
   for (const [la, lo] of AREAS) {
     let ok = false;
-    for (let i = 0; i < 2 && !ok; i++) {
+    for (let i = 0; i < 3 && !ok; i++) {
       const r = await proxy.fetch(new Request(`http://x/point/${la}/${lo}/250`));
       if (r.ok) {
         const j = await r.json();
         for (const a of j.ac || []) { const p = normalize(a); if (p && Date.now() - p.t < 90e3) planes.set(p.hex, p); }
         sources.add(r.headers.get('X-Source')); ok = true;
       }
-      await sleep(1300);
+      await sleep(ok ? 1500 : 32e3); // חסימה נמשכת חצי דקה
     }
     if (!ok) failed++;
   }
@@ -40,8 +47,10 @@ export async function collect(dir) {
 
   const live = await load('live.json', {}), hist = await load('history.json', { runs: [] }), grid = await load('grid.json', { blocks: [], recent: [] }), log = await load('events.json', { events: [], zones: {} });
   const routes = await load('routes.json', {});
-  const trails = {};
-  for (const p of list) trails[p.hex] = [...(live.trails?.[p.hex] || []).filter(q => now - q[0] < 3 * HOUR), [Math.round(p.t), +p.lat.toFixed(3), +p.lon.toFixed(3), p.alt, p.trk === null ? null : Math.round(p.trk)]];
+  const trails = {}, seenNow = new Set(list.map(p => p.hex));
+  // המסלול נשמר מאז ההמראה, גם אם הקליטה נקטעה באמצע
+  for (const h in live.trails || {}) if (!seenNow.has(h) && now - live.trails[h].at(-1)[0] < 2.5 * HOUR) trails[h] = live.trails[h];
+  for (const p of list) { const old = live.trails?.[p.hex] || [], ok = !p.ground && old.length && now - old.at(-1)[0] < 2.5 * HOUR; trails[p.hex] = [...(ok ? old.slice(-110) : []), [Math.round(p.t), +p.lat.toFixed(3), +p.lon.toFixed(3), p.alt, p.trk === null ? null : Math.round(p.trk)]]; }
 
   if (!failed) { // ריצה חלקית אינה נכנסת להיסטוריה, כדי לא לייצר "נפילות" מדומות
     const m = measure(list, zones);
@@ -61,6 +70,9 @@ export async function collect(dir) {
     const key = p.hex + e.kind; if (e.level < 2 || known.has(key)) continue;
     log.events.push({ t: now, key, kind: e.kind, level: e.level, text: e.text, hex: p.hex, cs: p.cs || p.reg || p.hex, lat: +p.lat.toFixed(2), lon: +p.lon.toFixed(2) });
   }
+  // חריגות נתיב לשימוש הבוט
+  const flags = {}; for (const p of list) { const d = cmp.dev.get(p.hex), e = inspect(p, trails[p.hex]).find(x => ['turnback', 'reroute', 'jump', 'hold'].includes(x.kind)), t = d ? devText(d) : e?.text; if (t) flags[p.hex] = t; }
+  await save('flags.json', { t: now, f: flags });
   const a = mergeRoutes(assessZones(zones, hist.runs), cmp);
   for (const z of a.zones) {
     const was = log.zones[z.id] || 0;
@@ -85,6 +97,24 @@ export async function collect(dir) {
   await save('live.json', { t: now, src: [...sources], failed, planes: list.map(pack), trails });
   await save('history.json', hist); await save('grid.json', grid); await save('events.json', log);
   return { planes: list.length, failed, runs: hist.runs.length, worldMilitary: mil, sigmets: wx.items.length, checkedRoutes: cmp.checked, offRoute: cmp.dev.size, countries: Object.keys(risk.countries).length, errors: risk.errors, alerts: a.zones.filter(z => z.level).map(z => z.id) };
+}
+export async function collectWorld(dir) {
+  const { load, save } = files(dir);
+  // כיסוי עולמי, אחרי שהנתונים החשובים כבר נשמרו
+  let world = 0, worldBad = 0;
+  {
+    const all = new Map(), have = new Set((await load('live.json', { planes: [] })).planes.map(r => r[0])); let bad = 0;
+    for (const [la, lo] of WORLD) {
+      for (let i = 0; i < 2; i++) {
+        const r = await proxy.fetch(new Request(`http://x/point/${la}/${lo}/250`)).catch(() => null);
+        if (r?.ok) { for (const x of (await r.json()).ac || []) { const p = normalize(x); if (p && !have.has(p.hex) && !p.ground && Date.now() - p.t < 90e3) all.set(p.hex, p); } await sleep(1600); break; }
+        bad++; await sleep(32e3);
+      }
+      if (bad > 6) break;
+    }
+    worldBad = bad; world = all.size; if (world) await save('world-planes.json', { t: Date.now(), planes: [...all.values()].map(p => { p.desc = ''; return pack(p); }) });
+  }
+  return { world, worldErrors: worldBad };
 }
 /** אחרי 48 שעות שומרים ממוצע שעתי בלבד */
 export function compact(runs, now) {
@@ -138,4 +168,4 @@ export function parseState(list) {
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url))
-  collect(path.resolve(process.argv[2] || path.join(ROOT, 'data'))).then(r => console.log(JSON.stringify(r))).catch(e => { console.error(e); process.exit(1); });
+  (process.argv[3] === 'world' ? collectWorld : collect)(path.resolve(process.argv[2] || path.join(ROOT, 'data'))).then(r => console.log(JSON.stringify(r))).catch(e => { console.error(e); process.exit(1); });

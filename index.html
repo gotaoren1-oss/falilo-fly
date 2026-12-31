@@ -30,15 +30,16 @@
   <button id="status" type="button" aria-haspopup="dialog"><i></i><span>טוען נתונים</span></button><button id="gear" type="button">הגדרות</button>
 </header>
 
-<aside id="panel" aria-label="חיפוש וניתוח">
-  <button id="grab" type="button" aria-label="הרחבה או צמצום של החלונית"></button>
-  <p id="notice" class="warn" role="status" hidden></p>
+<nav id="nav" aria-label="כלים">
   <div class="tabs" role="tablist" aria-label="תצוגות">
-    <button role="tab" id="tab-planes" aria-controls="pane-planes" aria-selected="true">מטוסים</button>
+    <button role="tab" id="tab-planes" aria-controls="pane-planes" aria-selected="false">חיפוש</button>
     <button role="tab" id="tab-air" aria-controls="pane-air" aria-selected="false">מרחב אווירי <b id="air-badge" hidden></b></button>
     <button role="tab" id="tab-risk" aria-controls="pane-risk" aria-selected="false">לאן לטוס</button>
     <button role="tab" id="tab-log" aria-controls="pane-log" aria-selected="false">אירועים</button>
   </div>
+</nav>
+<aside id="panel" hidden aria-label="חיפוש וניתוח">
+  <div class="phead"><b id="ptitle"></b><button id="pclose" type="button" class="card-x" aria-label="סגירת החלונית">✕</button></div>
   <section id="pane-planes" role="tabpanel" aria-labelledby="tab-planes">
     <form id="search" role="search">
       <input id="q" type="search" placeholder="LY001, רישום או דגם" aria-label="חיפוש מטוס" autocomplete="off">
@@ -56,7 +57,7 @@
       <label class="check"><input id="hide-ground" type="checkbox" checked> להסתיר מטוסים על הקרקע</label>
       <button type="button" id="reset">איפוס סינון</button>
     </details>
-    <div class="listhead"><span id="count"></span><select id="sort" aria-label="מיון"><option value="alert">חריגות תחילה</option><option value="alt">לפי גובה</option><option value="gs">לפי מהירות</option><option value="cs">לפי שם</option></select></div>
+    <div class="listhead"><span id="count"></span><select id="sort" aria-label="מיון" hidden><option value="alert">חריגות תחילה</option><option value="alt">לפי גובה</option><option value="gs">לפי מהירות</option><option value="cs">לפי שם</option></select></div>
     <ul id="list" tabindex="-1"></ul>
   </section>
   <section id="pane-air" role="tabpanel" aria-labelledby="tab-air" hidden><div id="air-head"></div><ul id="zones" tabindex="-1"></ul></section>
@@ -66,9 +67,11 @@
     <div id="risk-head"></div><ul id="risk" tabindex="-1"></ul>
     <p class="hint">הרמה היא המחמירה מבין אזהרות ארה"ב, בריטניה ו-EASA. שינוי חריג בתנועה האווירית מסומן בנפרד. זו אינה תחזית למלחמה, ולפני נסיעה כדאי לבדוק גם את <a href="https://www.gov.il/he/departments/dynamiccollectors/travel-warnings-nsc" target="_blank" rel="noopener">אזהרות המל"ל</a>.</p>
   </section>
-  <section id="pane-log" role="tabpanel" aria-labelledby="tab-log" hidden><ul id="log" tabindex="-1"></ul></section>
+  <section id="pane-log" role="tabpanel" aria-labelledby="tab-log" hidden><div id="watches"></div><ul id="log" tabindex="-1"></ul></section>
 </aside>
 
+<p id="notice" class="warn" role="status" hidden></p>
+<div id="toasts" role="status" aria-live="polite"></div>
 <div id="layers" role="group" aria-label="שכבות מפה">
   <button data-l="focus" title="מציג בבירור רק מטוסים עם חריגה" aria-pressed="false">רק חריגות</button>
   <button data-l="axes" title="הדרך שבה טיסות עוברות בדרך כלל" aria-pressed="true">נתיבים רגילים</button>

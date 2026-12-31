@@ -74,5 +74,31 @@ button,summary,select,input:not([type=checkbox]):not([type=range]){min-height:32
 @media(max-width:800px){.chips button,#layers button,.tabs button,#search button,.act,.card-x,#gear,#status,dialog button,#sim button{min-height:44px}.tabs{gap:0;justify-content:space-between}#bar{height:56px}#layers{top:64px}#layers button{font-size:.8125rem}.maplibregl-ctrl-attrib{max-width:calc(100vw - 20px)}#zones .z,#risk .z,#log button,#list button{min-height:48px}.check input{width:22px;height:22px}#grab{height:26px;min-height:26px}#grab::after{inset:11px calc(50% - 20px)}}
 @media(max-width:359px){#status span{max-width:84px}.brand span{font-size:.875rem}.brand small{font-size:.5625rem}}
 /* מסך נמוך לרוחב, או זום גבוה: החלונית בצד והתוכן נגלל */
-@media(max-width:1000px) and (orientation:landscape) and (max-height:500px){:root{--pw:300px}#map{inset:0 var(--pw) 0 0}#bar{width:var(--pw);height:48px}#panel{top:48px;width:var(--pw);height:auto;bottom:0;border-radius:0}#panel.up,#panel.down{height:auto}#grab{display:none}#layers{top:8px;left:8px;right:calc(var(--pw) + 8px)}#card{left:0;top:0;bottom:0;width:260px;max-height:none;border-radius:0}#sim{bottom:8px;right:calc(var(--pw) + 8px)}.maplibregl-ctrl-bottom-left{bottom:0}}
 #legend .chg{background:repeating-linear-gradient(90deg,#ff4d4d 0 4px,#fff 4px 7px);height:4px}#panel>.warn{margin:8px 16px 0;flex:none}
+
+/* ===== פריסה: המפה היא המסך. חלונית נפתחת רק כשמבקשים ===== */
+:root{--pw:0px;--top:56px}
+body.open{--pw:360px}#map{inset:var(--top) var(--pw) 0 0}
+#bar{width:100%;height:var(--top)}#panel{top:var(--top);width:360px;border-inline-end:1px solid #1b3048}
+.phead{display:flex;justify-content:space-between;align-items:center;padding:10px 16px 0;font-size:1rem}
+#nav{position:absolute;top:0;right:190px;height:var(--top);z-index:4;display:flex;align-items:stretch}.tabs{border:0;padding:0;gap:4px;align-items:center}.tabs button{border:0;border-radius:6px;padding:7px 14px;font-size:.9375rem}.tabs button:hover{color:var(--ink)}.tabs button[aria-selected=true]{background:var(--raise);color:var(--sand)}
+#bar #status{margin-inline-start:auto}#bar .brand{margin-inline-end:0}
+#layers{top:calc(var(--top) + 10px);right:calc(var(--pw) + 12px)}
+#notice{position:absolute;z-index:2;top:calc(var(--top) + 62px);right:calc(var(--pw) + 12px);max-width:340px;margin:0}
+#card{top:calc(var(--top) + 12px);width:330px;max-height:calc(100% - var(--top) - 90px);padding:12px 14px}
+#card h2{font-size:1.375rem}#card .sub{margin:2px 0 8px;font-size:.875rem}
+#card table{width:100%;border-collapse:collapse;font-size:.875rem;margin:0 0 10px}#card th{font-weight:400;color:var(--dim);text-align:start;padding:5px 0;white-space:nowrap}#card td{font:.9375rem var(--mono);padding:5px 8px 5px 0;unicode-bidi:plaintext;text-align:start}#card tr{border-bottom:1px solid #1b3048}#card td small{color:var(--dim);font-size:.75rem;margin-inline-start:6px}#card td.t{font-family:var(--sans)}
+#card .leg{font-size:.875rem;margin:0 0 10px;display:grid;gap:4px}#card .leg b{font:500 1.0625rem var(--mono);direction:ltr;unicode-bidi:isolate}#card .leg p{margin:0;color:var(--dim);font-size:.8125rem}
+#card details.up{background:#07121f;border-radius:8px;padding:8px 12px;margin:0 0 12px}#card details.up summary{color:var(--ink);font-weight:500;min-height:32px;display:flex;align-items:center}#card details.up summary::before{content:"";width:9px;height:9px;border-radius:50%;background:var(--dim);margin-inline-end:8px}#card details.up.on summary::before{background:var(--ok)}
+#card fieldset{border:0;margin:0;padding:0}#card legend{font-size:.8125rem;color:var(--dim);padding:0}#card .check{margin:2px 0;min-height:32px}#card .row{margin:8px 0 4px;flex-wrap:wrap}#card .go{background:var(--sand)!important;color:#1c1503!important;font-weight:500}
+#toasts{position:absolute;z-index:6;bottom:20px;left:50%;transform:translateX(-50%);display:grid;gap:8px;width:min(420px,92vw)}#toasts button{background:var(--sand);color:#1c1503;border:0;border-radius:8px;padding:11px 14px;text-align:start;font-size:.9375rem;box-shadow:0 4px 18px #0009;width:100%}
+#watches .w{display:flex;justify-content:space-between;gap:10px;align-items:center;border-bottom:1px solid #1b3048;padding:8px 0}#watches .w span{color:var(--dim);font-size:.8125rem;display:block}#watches h3{font-size:.9375rem;margin:0 0 4px;font-weight:500}
+@media(max-width:800px){body.open{--pw:0px}
+#map{inset:var(--top) 0 56px 0}#nav{top:auto;bottom:0;right:0;left:0;height:56px;background:var(--panel);border-top:1px solid #1b3048;z-index:5}.tabs{width:100%;padding:4px 6px;gap:2px}.tabs button{flex:1;padding:6px 2px;font-size:.875rem;min-height:46px}
+#panel{top:auto;bottom:56px;width:100%;height:min(62dvh,560px);border-radius:14px 14px 0 0;border:0;z-index:3}
+#layers{top:calc(var(--top) + 8px);right:8px;left:8px}#notice{top:calc(var(--top) + 68px);right:8px;left:8px;max-width:none}
+#card{top:auto;bottom:56px;left:0;width:100%;max-height:44dvh;border-radius:14px 14px 0 0;z-index:3}#card table.data tbody{display:grid;grid-template-columns:1fr 1fr;column-gap:18px}#card table.data tr{display:flex;justify-content:space-between;gap:8px}#card td{padding-inline-start:0;text-align:end}#card td small{display:none}#card figure img{aspect-ratio:16/8}
+#sim{bottom:66px}#toasts{bottom:70px}.maplibregl-ctrl-bottom-left{bottom:0}#card .check{min-height:40px}}
+@media(max-width:359px){#card table.data tbody{grid-template-columns:1fr}.tabs button{font-size:.8125rem}}
+@media(max-width:1000px) and (orientation:landscape) and (max-height:500px){:root{--top:48px}#bar{height:48px}#map{inset:48px 0 0 0}#nav{top:0;bottom:auto;left:auto;right:170px;height:48px;background:none;border:0}.tabs button{min-height:40px;padding:4px 9px;flex:none}#panel{top:48px;bottom:0;height:auto;width:320px;border-radius:0}#card{top:48px;bottom:0;width:300px;max-height:none;border-radius:0}#layers{right:8px;left:auto;max-width:calc(100vw - 16px)}#status span{max-width:110px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#sim{bottom:8px}}
+@media(max-width:1000px) and (min-width:801px){#nav{right:165px}.tabs button{padding:7px 9px;font-size:.875rem}}
