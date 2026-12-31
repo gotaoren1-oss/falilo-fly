@@ -7,6 +7,7 @@ import { heOf } from './country.js';
 import { explain, isOff, axes, typical, line } from './explain.js';
 import { variants, workerVersion, observe, wanted, eventText, prepGeo, countryAt, alertOptions } from '../worker/worker.js';
 import { Sim } from './sim.js';
+import { predict, mover, frameEvery, currentLeg, CAP, FRESH } from './motion.js';
 const VERSION = workerVersion(), OPTS = alertOptions();
 
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
@@ -84,7 +85,7 @@ map.touchZoomRotate.disableRotation(); map.getCanvas().setAttribute('aria-label'
 // כשל באריחי המפה: הודעה אחת ברורה, והמטוסים ממשיכים לעבוד
 map.on('error', e => { if (e.sourceId === 'omt' || /openfreemap/.test(e.error?.url || e.error?.message || '')) { if (S.mapErr) return; S.mapErr = true; S.fallback?.(true); notice(); } });
 map.on('sourcedata', e => { if (e.sourceId === 'omt' && e.tile && e.isSourceLoaded && S.mapErr) { S.mapErr = false; S.fallback?.(false); notice(); } });
-map.addControl(new maplibregl.AttributionControl({ compact: true, customAttribution: '<a href="https://adsb.fi">adsb.fi</a>, <a href="https://adsb.lol">adsb.lol</a>' }), 'bottom-left');
+map.addControl(new maplibregl.AttributionControl({ compact: true, customAttribution: '<a href="https://adsb.fi">adsb.fi</a>, <a href="https://adsb.lol">adsb.lol</a>, <a href="https://flyitalyadsb.com">FlyItalyADSB</a> (CC BY-SA 4.0)' }), 'bottom-left');
 map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'bottom-left');
 
 const SHAPES = {
@@ -110,7 +111,7 @@ function applyUI() {
   const z = (a, b) => ['interpolate', ['linear'], ['zoom'], 2, a, 6, b], P = UI.plane;
   map.setLayoutProperty('country', 'text-size', z(12 * UI.country, 17 * UI.country)); map.setLayoutProperty('country', 'text-padding', UI.country > 1.3 ? 0 : 2);
   map.setLayoutProperty('city', 'text-size', 12 * UI.city); map.setLayoutProperty('town', 'text-size', 11 * UI.city);
-  for (const id of ['saved', 'planes']) map.setLayoutProperty(id, 'icon-size', ['interpolate', ['linear'], ['zoom'], 2, ['*', .3 * P, ['get', 's']], 4, ['*', .5 * P, ['get', 's']], 6, ['*', .72 * P, ['get', 's']], 10, ['*', 1.05 * P, ['get', 's']]]);
+  for (const id of ['planes']) map.setLayoutProperty(id, 'icon-size', ['interpolate', ['linear'], ['zoom'], 2, ['*', .3 * P, ['get', 's']], 4, ['*', .5 * P, ['get', 's']], 6, ['*', .72 * P, ['get', 's']], 10, ['*', 1.05 * P, ['get', 's']]]);
   map.setLayoutProperty('plane-names', 'text-size', 11 * Math.sqrt(P));
 }
 const fc = (features = []) => ({ type: 'FeatureCollection', features });
@@ -126,7 +127,7 @@ const ready = Promise.all([new Promise(r => map.once('style.load', r)), fetch('d
   map.addLayer({ id: 'fb-line', type: 'line', source: 'world', layout: { visibility: 'none' }, paint: { 'line-color': '#87a3bd', 'line-width': 1 } }, 'city');
   S.fallback = on => ['fb-sea', 'fb-land', 'fb-line'].forEach(l => map.setLayoutProperty(l, 'visibility', on ? 'visible' : 'none')); if (S.mapErr) S.fallback(true);
   map.addLayer({ id: 'risk', type: 'fill', source: 'world', layout: { visibility: 'none' }, paint: { 'fill-color': ['match', ['coalesce', ['feature-state', 'l'], 0], 1, '#4f8f8a', 2, '#d9b860', 3, '#e08a4a', 4, '#d6455f', '#000'], 'fill-opacity': ['case', ['>', ['coalesce', ['feature-state', 'l'], 0], 0], .42, 0] } }, 'city');
-  for (const id of ['diff', 'gps', 'usual', 'trails', 'sel', 'ends', 'rings', 'saved', 'planes']) map.addSource(id, { type: 'geojson', data: fc() });
+  for (const id of ['diff', 'gps', 'usual', 'trails', 'sel', 'ends', 'lead', 'rings', 'planes']) map.addSource(id, { type: 'geojson', data: fc() });
   map.addSource('zones', { type: 'geojson', data: z });
   const zf = ['match', ['coalesce', ['feature-state', 'k'], 'none'], 'drop', COL.changed, 'surge', COL.more, 'jam', COL.jam, '#000'];
   map.addLayer({ id: 'zones-f', type: 'fill', source: 'zones', paint: { 'fill-color': zf, 'fill-opacity': ['match', ['coalesce', ['feature-state', 'k'], 'none'], 'drop', .13, 'surge', .05, 'jam', .07, 0] } }, 'city');
@@ -141,7 +142,8 @@ const ready = Promise.all([new Promise(r => map.once('style.load', r)), fetch('d
   map.addLayer({ id: 'rings', type: 'circle', source: 'rings', paint: { 'circle-radius': ['interpolate', ['linear'], ['zoom'], 3, 8, 8, 17], 'circle-color': ['get', 'c'], 'circle-opacity': .16, 'circle-stroke-color': ['get', 'c'], 'circle-stroke-width': 1.8 } });
   map.addLayer({ id: 'ends', type: 'circle', source: 'ends', paint: { 'circle-radius': 5, 'circle-color': '#07121f', 'circle-stroke-color': '#ecc97e', 'circle-stroke-width': 2.5 } });
   map.addLayer({ id: 'ends-t', type: 'symbol', source: 'ends', layout: { 'text-field': ['get', 'l'], 'text-font': ['Noto Sans Regular'], 'text-size': 13, 'text-offset': [0, 1], 'text-anchor': 'top', 'text-allow-overlap': true }, paint: { 'text-color': '#ecc97e', 'text-halo-color': '#07121f', 'text-halo-width': 1.8 } });
-  for (const id of ['saved', 'planes']) map.addLayer({
+  map.addLayer({ id: 'lead', type: 'line', source: 'lead', paint: { 'line-color': ['get', 'c'], 'line-width': 3, 'line-opacity': .8, 'line-dasharray': [1, 1.6] } });
+  for (const id of ['planes']) map.addLayer({
     id, type: 'symbol', source: id,
     layout: { 'icon-image': ['get', 'i'], 'icon-rotate': ['get', 'r'], 'icon-rotation-alignment': 'map', 'icon-allow-overlap': true, 'icon-ignore-placement': true, 'symbol-sort-key': ['get', 'z'], 'icon-size': ['interpolate', ['linear'], ['zoom'], 3, ['*', .42, ['get', 's']], 6, ['*', .68, ['get', 's']], 10, ['*', 1, ['get', 's']]] },
     paint: { 'icon-opacity': ['get', 'o'] },
@@ -154,20 +156,20 @@ const ready = Promise.all([new Promise(r => map.once('style.load', r)), fetch('d
   });
   applyUI();
   map.on('click', e => {
-    const at = (r, layers) => map.queryRenderedFeatures([[e.point.x - r, e.point.y - r], [e.point.x + r, e.point.y + r]], { layers })[0], f = at(9, ['planes', 'saved']); if (f) return select(f.properties.hex);
+    const at = (r, layers) => map.queryRenderedFeatures([[e.point.x - r, e.point.y - r], [e.point.x + r, e.point.y + r]], { layers })[0], f = at(9, ['planes']); if (f) return select(f.properties.hex);
     const t = at(5, ['trails']); if (t) return select(t.properties.hex);
     const u = at(5, ['usual']); if (u) return u.properties.hex ? select(u.properties.hex) : pickAxis(u.properties.a);
     if (L.risk) { const c = map.queryRenderedFeatures(e.point, { layers: ['risk'] })[0]; if (c?.properties.iso) return openCountry(c.properties.iso); }
     pickAxis(null); select(null);
   });
-  for (const id of ['trails', 'usual', 'saved']) { map.on('mousemove', id, () => (map.getCanvas().style.cursor = 'pointer')); map.on('mouseleave', id, () => (map.getCanvas().style.cursor = '')); }
+  for (const id of ['trails', 'usual']) { map.on('mousemove', id, () => (map.getCanvas().style.cursor = 'pointer')); map.on('mouseleave', id, () => (map.getCanvas().style.cursor = '')); }
   map.on('dragstart', () => setFollow(false));
   map.on('mousemove', 'planes', () => (map.getCanvas().style.cursor = 'pointer')); map.on('mouseleave', 'planes', () => (map.getCanvas().style.cursor = ''));
 });
 
 const say = t => { const el = $('#live'); if (el.textContent !== t) el.textContent = t; };
 function notice() {
-  const m = [S.zoneErr && 'קובץ המדינות לא נטען, ולכן ניתוח המרחב האווירי כבוי. רענון הדף אמור לפתור.', S.mapErr && 'רקע המפה לא נטען, ומוצגת מפה פשוטה. המטוסים עדיין מתעדכנים.', S.mode === 'live' && S.liveErr && `${S.liveErr}.${snapN() ? ` מוצגים בינתיים מטוסים שנאספו ב-${hhmm(S.snapT)}.` : S.lastLive ? ` הנתון האחרון מ-${hhmm(S.lastLive)}.` : ''}`, S.mode === 'snap' && S.snapT && Date.now() - S.snapT > 45 * 60e3 && `הנתונים לא התעדכנו ${ago(Date.now() - S.snapT).replace('לפני ', 'כבר ')}. ייתכן שהאוסף ב-GitHub נעצר.`].filter(Boolean).join(' ');
+  const m = [S.zoneErr && 'קובץ המדינות לא נטען, ולכן ניתוח המרחב האווירי כבוי. רענון הדף אמור לפתור.', S.mapErr && 'רקע המפה לא נטען, ומוצגת מפה פשוטה. המטוסים עדיין מתעדכנים.', S.mode === 'live' && dark() && `${S.liveErr || 'המקור החי לא עונה'}.${S.lastLive ? ` נתון חי אחרון ${since(S.lastLive)}.` : ''}${snapN() ? ` המטוסים זזים לפי הערכה, מנתונים שנאספו ב-${hhmm(S.snapT)}.` : ''}`, S.mode === 'snap' && S.snapT && Date.now() - S.snapT > 45 * 60e3 && `הנתונים לא התעדכנו ${ago(Date.now() - S.snapT).replace('לפני ', 'כבר ')}. ייתכן שהאוסף ב-GitHub נעצר.`].filter(Boolean).join(' ');
   const el = $('#notice'); if (el.textContent !== m) el.textContent = m; el.hidden = !m;
 }
 
@@ -184,23 +186,29 @@ function passes(p, skipKind) {
   return !F.q || (iata && iata.includes(p.cs)) || F.q.split(/\s+/).every(w => `${p.cs} ${p.reg} ${p.hex} ${p.type} ${p.desc} ${p.country} ${KINDS[p.kind]} ${p.sq}`.toLowerCase().includes(w));
 }
 let shown = [], iata = null, order = { sig: '', ids: [] };
-const feature = (p, lon, lat) => { const lv = maxLevel(p.hex), sel = p.hex === S.sel; return { type: 'Feature', geometry: { type: 'Point', coordinates: [lon, lat] }, properties: { hex: p.hex, i: p.kind + '-' + look(p), r: p.trk ?? 0, l: p.cs || p.reg || p.hex, s: sel ? 1.45 : p.ground ? .75 : 1, z: sel ? 9 : lv * 2 + (look(p) !== 'other'), o: p.ghost ? .35 : L.focus && lv < 2 && !sel ? .16 : p.snap && !sel ? .62 : p.ground ? .6 : 1, sel: +sel } }; };
-let savedSig = '';
+const feature = (p, q) => { const lv = maxLevel(p.hex), sel = p.hex === S.sel; return { type: 'Feature', geometry: { type: 'Point', coordinates: [q.lon, q.lat] }, properties: { hex: p.hex, i: p.kind + '-' + look(p), r: p.trk ?? 0, l: (q.est ? '≈ ' : '') + (p.cs || p.reg || p.hex), s: sel ? 1.45 : p.ground ? .75 : 1, z: sel ? 9 : lv * 2 + (look(p) !== 'other'), o: p.ghost ? .35 : L.focus && lv < 2 && !sel ? .16 : sel ? 1 : q.old ? .34 : q.est ? .64 : p.ground ? .6 : 1, sel: +sel } }; };
+const calm = matchMedia('(prefers-reduced-motion: reduce)'), move = mover(calm.matches ? 1 : undefined);
+let inView = 0, camAt = 0, drawnAt = 0, glide = 0; const filled = {}, fill = (id, list) => { if (list.length || filled[id]) src(id).setData(fc(list)); filled[id] = list.length; };
+/** מצייר את המטוסים במיקומם ברגע זה. רק מה שבתוך המסך וסביבו, ולכן אפשר לצייר לעיתים קרובות */
 function drawPlanes() {
   if (!src('planes')) return;
-  const now = Date.now(), live = S.mode === 'live', pos = new Map(), moving = [], still = [];
+  const now = Date.now(), sim = S.mode === 'sim', out = [], rings = [], b = map.getBounds(), py = (b.getNorth() - b.getSouth()) * .4, px = (b.getEast() - b.getWest()) * .4, n = b.getNorth() + py, s = b.getSouth() - py, w = b.getWest() - px, wide = b.getEast() + px - w; let me = null;
   for (const p of shown) {
-    if (p.snap && p.hex !== S.sel) { still.push(p); pos.set(p.hex, [p.lon, p.lat]); continue; }
-    let { lat, lon } = p;
-    if (live && !p.snap && !p.ground && p.gs > 50 && p.trk !== null) [lat, lon] = project(lat, lon, p.trk, p.gs * Math.min(90e3, Math.max(0, now - p.t)) / 3600e3);
-    pos.set(p.hex, [lon, lat]); moving.push(feature(p, lon, lat));
+    const sel = p.hex === S.sel; if (!sel && (p.lat > n + 3 || p.lat < s - 3 || (wide < 350 && (((p.lon - w + 3) % 360) + 360) % 360 > wide + 6))) continue;
+    const q = sim ? { lat: p.lat, lon: p.lon } : move.at(p, now), f = feature(p, q), lv = maxLevel(p.hex); out.push(f); if (sel) me = [p, q];
+    if (sel || lv >= 2) rings.push({ type: 'Feature', geometry: f.geometry, properties: { c: lv >= 2 ? COL.changed : COL.other } });
   }
-  src('planes').setData(fc(moving));
-  // אלפי המטוסים השמורים מצוירים מחדש רק כשמשהו בהם השתנה
-  const sig = [still.length, still[0]?.hex, still.at(-1)?.hex, S.seeded, S.sel, L.focus, shownSig].join(); if (sig !== savedSig) { savedSig = sig; src('saved').setData(fc(still.map(p => feature(p, p.lon, p.lat)))); }
-  src('rings').setData(fc(shown.filter(p => pos.has(p.hex) && (p.hex === S.sel || maxLevel(p.hex) >= 2)).map(p => ({ type: 'Feature', geometry: { type: 'Point', coordinates: pos.get(p.hex) }, properties: { c: maxLevel(p.hex) >= 2 ? COL.changed : COL.other } }))));
-  if (S.follow && pos.has(S.sel)) map.easeTo({ center: pos.get(S.sel), duration: S.mode === 'sim' ? 240 : 950, easing: t => t, padding: followPad() });
+  inView = out.length; drawnAt = now; glide = move.take(); src('planes').setData(fc(out)); fill('rings', rings);
+  // הקטע מהקליטה האחרונה ועד המיקום המוערך, מקווקו
+  fill('lead', me && !sim ? [{ type: 'Feature', properties: { c: me[0].kind === 'mil' ? COL.mil : isIsr(me[0]) ? COL.isr : COL.other }, geometry: { type: 'LineString', coordinates: [[me[0].lon, me[0].lat], [unwrap(me[0].lon, me[1].lon), me[1].lat]] } }] : []);
+  if (S.follow && me && (sim || now - camAt > 950) && !map.isZooming?.()) { camAt = now; const to = sim ? me[1] : predict(me[0], now + 1000); map.easeTo({ center: [to.lon, to.lat], duration: sim ? 240 : 1000, easing: t => t, padding: followPad() }); }
 }
+/** לולאת הציור: מהירה כשמתקרבים, איטית כשרחוקים, ועוצרת כשהלשונית מוסתרת */
+function animate() {
+  if (S.mode !== 'sim' && !document.hidden) drawPlanes();
+  setTimeout(() => (document.hidden ? animate() : requestAnimationFrame(animate)), document.hidden ? 1000 : frameEvery(map.getZoom(), map.getCenter().lat, inView, glide, calm.matches));
+}
+map.on('move', () => { if (S.mode !== 'sim' && Date.now() - drawnAt > 200 && !S.follow) drawPlanes(); });
 const followPad = () => (innerWidth <= 800 ? { top: 50, bottom: innerHeight * .4, left: 0, right: 0 } : { top: 0, bottom: 0, left: 320, right: 0 });
 function drawLines() {
   if (!src('trails')) return;
@@ -234,7 +242,7 @@ const unwrap = (prev, lon) => (lon - prev > 180 ? lon - 360 : lon - prev < -180 
 /** המסלול של הטיסה הנוכחית: המלא מהשרת אם יש, ואחריו הנקודות שנקלטו כאן */
 function track(p) {
   const own = S.trails[p.hex] || [], f = S.trace.get(p.hex); if (!f?.pts?.length) { const first = own[0]; return { pts: own, from: first && first[3] !== null && first[3] < 4000 ? 'takeoff' : 'tracked' }; }
-  const last = f.pts.at(-1)[0]; return { pts: [...f.pts, ...own.filter(q => q[0] > last + 5000)], from: f.from };
+  const last = f.pts.at(-1)[0]; return currentLeg([...f.pts, ...own.filter(q => q[0] > last + 5000)], f.from);
 }
 /** הנתיב הרשום, רק אם הוא מתאים למיקום בפועל */
 function goodRoute(p) { const r = S.route.get(p.cs); if (!r?.a) return null; const D = dist(r.a.lat, r.a.lon, r.b.lat, r.b.lon), x = dist(r.a.lat, r.a.lon, p.lat, p.lon) + dist(p.lat, p.lon, r.b.lat, r.b.lon) - D; return x > D * .6 && x > 300 ? null : r; }
@@ -259,8 +267,8 @@ function drawLayers() {
   map.setLayoutProperty('risk', 'visibility', L.risk ? 'visible' : 'none');
   if (L.risk) S.world.features.forEach(f => map.setFeatureState({ source: 'world', id: f.id }, { l: riskOf(f.properties.iso)?.level || 0 }));
   const ln = c => `<i class="ln" style="background:${c}"></i>`, sq = c => `<i style="background:${c}"></i>`, dot = (c, e) => `<i style="background:${c};border-radius:50%${e ? `;box-shadow:0 0 0 2px ${e}` : ''}"></i>`;
-  $('#legend').innerHTML = `<div>${ln(COL.normal)}נתיב רגיל <i class="ln chg"></i>שינוי מהנתיב (מקווקו)</div><div>${dot(COL.mil)}צבאי ${dot(COL.isr)}ישראלי ${dot(COL.isr, COL.mil)}צבאי ישראלי ${dot(COL.other)}אחר</div>`
-    + (S.mode === 'live' && snapN() ? `<div>${dot('#ffffff8c')}חיוור: נתון שמור, לא חי</div>` : '') + (S.mode === 'sim' ? `<div>${dot('#ffffff59')}באזור בלי מקלטים</div>` : !S.axes.length && L.axes ? '<div>הנתיבים הירוקים יופיעו אחרי 3 טיסות קודמות באותו מספר</div>' : '')
+  $('#legend').innerHTML = `${S.mode === 'live' ? '<div id="age"></div>' : ''}<div>${ln(COL.normal)}נתיב רגיל <i class="ln chg"></i>שינוי מהנתיב (מקווקו)</div><div>${dot(COL.mil)}צבאי ${dot(COL.isr)}ישראלי ${dot(COL.isr, COL.mil)}צבאי ישראלי ${dot(COL.other)}אחר</div>`
+    + (S.mode === 'live' && snapN() ? `<div>${dot('#ffffff8c')}חיוור עם ≈: מיקום משוער, לא חי</div>` : '') + (S.mode === 'sim' ? `<div>${dot('#ffffff59')}באזור בלי מקלטים</div>` : !S.axes.length && L.axes ? '<div>הנתיבים הירוקים יופיעו אחרי 3 טיסות קודמות באותו מספר</div>' : '')
     + (L.diff ? g.cells.length || g.days >= 7 ? `<div>${sq(COL.more)}יותר תנועה מהרגיל ${sq(COL.less)}פחות</div>` : `<div>צפיפות: נלמדו ${g.days || 0} מתוך 7 ימים</div>` : '')
     + (L.risk ? '<div><i style="background:#4f8f8a"></i>שגרה <i style="background:#d9b860"></i>זהירות <i style="background:#e08a4a"></i>לשקול מחדש <i style="background:#d6455f"></i>לא לנסוע</div>' : '')
     + (L.gps ? `<div>${sq(COL.jam)}שיעור מטוסים עם דיוק GPS ירוד</div>` : '');
@@ -343,11 +351,21 @@ function renderLog() {
   S.logView = ev;
 }
 const snapN = () => { for (const p of S.planes.values()) if (p.snap) return true; return false; };
+const since = t => { const x = Math.max(0, Math.round((Date.now() - t) / 1000)); return x < 60 ? `לפני ${x} שניות` : ago(x * 1000); };
+/** אין נתון חי: המקור דיווח על תקלה, או ששותקים יותר מדקה */
+let began = Date.now(); const dark = () => !!S.liveErr || Date.now() - (S.lastLive || began) > Math.max(60e3, S.ttl || 0);
+/** כמה מטוסים חיים וכמה משוערים, בכל המפה */
+const tally = () => { const now = Date.now(); let live = 0, est = 0; for (const p of S.planes.values()) p.snap || now - p.t > FRESH ? est++ : live++; return { live, est }; };
 function status() {
   notice();
   const el = $('#status'), set = (s, t) => { el.dataset.s = s; el.querySelector('span').textContent = t; };
   if (S.mode === 'sim') return set('sim', 'הדמיה');
-  if (S.mode === 'live') return S.liveErr ? (snapN() ? set('snap', `נאסף ${ago(Date.now() - S.snapT)}`) : set('err', S.liveErr)) : !S.lastLive && snapN() ? set('snap', `נאסף ${ago(Date.now() - S.snapT)}, מתחבר`) : set('live', S.lastLive ? `חי, ${hhmm(S.lastLive)}${S.partial ? ', חלק מהאזור' : ''}` : 'מתחבר');
+  if (S.mode === 'live') {
+    const n = tally(), tail = `חיים: ${nf(n.live)}, משוערים: ${nf(n.est)}`, age = $('#age'); el.title = `${tail}. לחיצה מציגה פרטים`; if (age) age.textContent = `${tail}. ${S.lastLive ? `נתון חי ${since(S.lastLive)}${S.src ? `, ${S.src}` : ''}` : 'עוד לא התקבל נתון חי'}`;
+    if (!S.lastLive && !S.liveErr) return set('snap', snapN() ? `נאסף ${ago(Date.now() - S.snapT)}, מתחבר` : 'מתחבר');
+    if (dark()) return snapN() ? set('snap', `משוער, נאסף ${ago(Date.now() - S.snapT)}`) : set('err', S.liveErr || 'אין נתון חי');
+    return set('live', innerWidth < 1100 ? `חי: ${nf(n.live)}, ≈ ${nf(n.est)}` : `חי, ${tail}`);
+  }
   if (S.snapT) return set('snap', `נאסף ${ago(Date.now() - S.snapT)}`);
   set('err', S.err || 'טוען נתונים');
 }
@@ -451,6 +469,7 @@ function card() {
   const row = (h, v, x = '', t) => `<tr><th scope="row">${h}</th><td${t ? ' class="t"' : ''}>${v}${x ? `<small>${x}</small>` : ''}</td></tr>`, no = 'לא ידוע';
   morph(el, `<header><h2>${esc(p.cs || p.reg || p.hex)}</h2><button class="card-x" type="button" aria-label="סגירה">✕</button></header>
   <p class="sub">${esc([p.desc || p.type, KINDS[p.kind], p.country].filter(Boolean).join(', '))}</p>${ev.map(e => `<p class="why l${e.level}">${esc(e.text)}</p>`).join('')}
+  ${S.mode !== 'sim' && (p.snap || Date.now() - p.t > FRESH) && !p.ground ? `<p class="est">${Date.now() - p.t > CAP ? `הנתון ישן, מ-${hhmm(p.t)}. המטוס כבר לא זז במפה, כי אי אפשר להעריך איפה הוא.` : `מיקום משוער: נקלט ${ago(Date.now() - p.t)}, ומצויר לפי המהירות והכיוון.`}</p>` : ''}
   ${legHtml(p)}
   <table class="data"><tbody>${row('גובה', p.ground ? 'על הקרקע' : p.alt === null ? no : `${nf(p.alt * M)} מ׳`, p.ground || p.alt === null ? '' : `${nf(p.alt)} רגל`)}${row('מהירות', p.gs === null ? no : `${nf(p.gs * KMH)} קמ"ש`, p.gs === null ? '' : `${nf(p.gs)} קשר`)}${row('מצב', p.ground ? 'על הקרקע' : vr, '', 1)}${row('כיוון', p.trk === null ? no : nf(p.trk) + '°')}${row('מעל', esc(countryAt(geo(), p.lat, p.lon) || 'ים'), '', 1)}${row('רישום', esc(p.reg || no))}${row('GPS', !p.adsb || p.nacp === null ? no : gpsBad(p) ? 'משובש' : 'תקין', '', 1)}${row('נקלט', S.mode === 'sim' ? 'הדמיה' : hhmm(p.t), p.snap ? 'נתון שמור' : '')}</tbody></table>
   <div class="acts"><button type="button" class="act ${S.follow ? 'on' : ''}" id="follow" aria-pressed="${S.follow}">${S.follow ? 'עוקב, לחיצה לעצירה' : 'מעקב במפה'}</button><button type="button" class="act" id="fit">כל המסלול</button></div>
@@ -484,7 +503,7 @@ async function loadSnapshot() {
     if (S.mode !== 'sim') loadWorld();
     for (const x in live.trails) if (!S.trails[x] || S.mode !== 'live') S.trails[x] = live.trails[x];
     // במצב חי: הנתונים השמורים ממלאים את המפה עד שמגיעה תשובה חיה, או כשהמקור החי חסום
-    if (S.mode === 'live' && Date.now() - live.t < OLD && live.t !== S.seeded) { S.seeded = live.t; for (const r of live.planes) { const p = unpack(r), had = S.planes.get(p.hex); if (!had || had.snap) { p.snap = true; S.planes.set(p.hex, p); } } compare(); for (const p of S.planes.values()) if (p.snap) flag(p); }
+    if (S.mode === 'live' && Date.now() - live.t < OLD && live.t !== S.seeded) { S.seeded = live.t; for (const r of live.planes) { const p = unpack(r), had = S.planes.get(p.hex); if (!had || had.t < p.t && (had.snap || Date.now() - had.t > FRESH)) { p.snap = true; S.planes.set(p.hex, p); } } compare(); for (const p of S.planes.values()) if (p.snap) flag(p); }
     if (S.mode === 'snap') { worldT = 0; S.planes = new Map(live.planes.map(r => { const p = unpack(r); return [p.hex, p]; })); S.flags.clear(); compare(); for (const p of S.planes.values()) flag(p); }
     analyse();
   } catch { if (!S.snapT) S.err = 'אין עדיין נתונים'; }
@@ -495,7 +514,7 @@ let worldT = 0;
 async function loadWorld() {
   try { const w = await getJson('world-planes.json'); if (w.t === worldT || Date.now() - w.t > OLD || S.mode === 'sim') return; worldT = w.t; S.seeded = w.t;
     for (const [h, p] of S.planes) if (p.world) S.planes.delete(h);
-    for (const r of w.planes) { const p = unpack(r); if (!S.planes.has(p.hex)) { p.snap = p.world = true; S.planes.set(p.hex, p); const e = inspect(p); if (e.length) S.flags.set(p.hex, e); } } refresh(); } catch {}
+    for (const r of w.planes) { const p = unpack(r), had = S.planes.get(p.hex); if (!had || had.snap && had.t < p.t) { p.snap = p.world = true; S.planes.set(p.hex, p); const e = inspect(p); if (e.length) S.flags.set(p.hex, e); } } refresh(); } catch {}
 }
 const compare = () => (S.cmp = compareRoutes(S.planes.values(), S.trails, S.routes, S.zones, S.mode === 'sim' ? S.sim.t : Date.now()), buildAxes(), S.cmp);
 function analyse() {
@@ -526,10 +545,12 @@ setInterval(() => { if (S.mode === 'live') prune(); }, 60e3);
 let gen = 0;
 let gate = Promise.resolve();
 // מתווך מרוחק חולק כתובת עם אתרים אחרים, ולכן שואלים אותו לאט. חסימה מאטה עוד, והצלחות מחזירות לקצב הרגיל
-const remote = () => /^https?:/.test(proxyUrl()), PACE = { min: 4000, now: 4000 }, pace = () => (remote() ? PACE.now : 1300);
+const remote = () => /^https?:/.test(proxyUrl()), PACE = { min: 5000, now: 5000 }, pace = () => (remote() ? PACE.now : 1300), many = () => (remote() ? Math.max(2500, pace() / 2) : pace()); // המתווך אומר כל כמה זמן מותר לשאול, לפי המקור הפעיל (X-Next)
 const ttl = p => (p.kind === 'mil' ? Math.max(S.ttl || 75e3, 260e3) : S.ttl || 75e3), OLD = 90 * 60e3;
-async function api(path) { const turn = gate; let free; gate = new Promise(r => (free = r)); await turn; setTimeout(free, remote() ? 2500 : 1150); const r = await fetch(proxyUrl() + path); if (!r.ok) { if (r.status === 429) PACE.now = Math.min(15e3, PACE.now * 1.6); throw Object.assign(new Error(r.status), { status: r.status }); } PACE.now = Math.max(PACE.min, PACE.now * .95); const j = await r.json(), ac = j.ac || []; ac.stale = +(r.headers.get('X-Stale') || 0); ac.src = r.headers.get('X-Source') || ''; if (ac.src) S.src = ac.src; ac.at = typeof j.now === 'number' && j.now > 1e12 ? Math.min(Date.now(), j.now) : Date.now(); return ac; }
+async function api(path) { const turn = gate; let free; gate = new Promise(r => (free = r)); await turn; setTimeout(free, remote() ? 1200 : 1150); const r = await fetch(proxyUrl() + path); if (!r.ok) { if (r.status === 429) PACE.now = Math.min(30e3, PACE.now * 1.6); throw Object.assign(new Error(r.status), { status: r.status }); } const next = +r.headers.get('X-Next'); if (next) PACE.min = Math.min(60, Math.max(4, next)) * 1000; PACE.now = PACE.now > PACE.min ? Math.max(PACE.min, PACE.now * .8) : PACE.min; const j = await r.json(), ac = j.ac || []; ac.stale = +(r.headers.get('X-Stale') || 0); ac.src = r.headers.get('X-Source') || ''; if (ac.src) S.src = ac.src; ac.at = typeof j.now === 'number' && j.now > 1e12 ? Math.min(Date.now(), j.now) : Date.now(); return ac; }
 let farAt = 0;
+// ל-FlyItalyADSB פחות מקלטים באזור, ולכן מטוס שהאיסוף ראה והוא לא, נשאר כמשוער ולא נמחק
+const thin = s => /italy/i.test(s || '');
 async function liveLoop() {
   const my = ++gen; let fails = 0;
   while (my === gen && S.mode === 'live') {
@@ -540,17 +561,20 @@ async function liveLoop() {
       try {
         const ac = await api(`/point/${la.toFixed(1)}/${wrap(lo).toFixed(1)}/${r}`), now = Date.now(); if (my !== gen) return;
         // תשובה חיה מחליפה את תמונת המצב השמורה באזור הזה
-        for (const [h, p] of S.planes) if (p.snap && dist(la, lo, p.lat, p.lon) < r) { S.planes.delete(h); S.flags.delete(h); }
-        for (const a of ac) { const p = normalize(a, ac.at); if (p && ac.stale) { p.snap = true; S.planes.set(p.hex, p); continue; } if (p && now - p.t < 120e3) { p.got = now; put(p); flag(p); } }
-        S.lastLive = now; S.liveErr = ''; fails = 0;
-      } catch (e) { if (my !== gen) return; fails++; if (fails > 1 || e.status === 429) S.liveErr = e.status === 429 ? 'המקור החי עמוס, ננסה שוב אוטומטית' : 'אין חיבור למקור החי'; refresh(); await sleep(e.status === 429 && remote() ? Math.min(90e3, 30e3 * fails) : Math.min(30e3, 2000 * 2 ** fails)); }
+        for (const [h, p] of S.planes) if (p.snap && !ac.stale && now - p.t < CAP * 6 && dist(la, lo, p.lat, p.lon) < r && !(thin(ac.src) && now - p.t < CAP)) { S.planes.delete(h); S.flags.delete(h); }
+        for (const a of ac) { const p = normalize(a, ac.at); if (p && ac.stale > 20) { const had = S.planes.get(p.hex); if (!had || had.t < p.t) { p.snap = true; S.planes.set(p.hex, p); } continue; } if (p && now - p.t < 120e3) { p.got = now; put(p); flag(p); } }
+        S.lastLive = Math.max(S.lastLive || 0, now - ac.stale * 1000); S.liveErr = ac.stale > 60 ? 'המקור החי עמוס, ננסה שוב אוטומטית' : ''; fails = 0;
+      } catch (e) { if (my !== gen) return; fails++; if (fails > 1 || e.status === 429) S.liveErr = e.status === 429 ? 'המקור החי עמוס, ננסה שוב אוטומטית' : 'אין חיבור למקור החי'; refresh(); await sleep((e.status === 429 && remote() ? Math.min(60e3, 10e3 * 2 ** (fails - 1)) : Math.min(30e3, 2000 * 2 ** fails)) * (.8 + Math.random() * .4)); /* אקראיות קטנה, כדי שכל הצופים לא יחזרו באותו רגע */ }
       const far = [...W.keys()].filter(h => /^[0-9a-f]{6}$/.test(h) && Date.now() - (S.planes.get(h)?.got || 0) > 60e3).slice(0, 20); if (far.length && !S.liveErr && Date.now() - farAt > 60e3) { farAt = Date.now(); try { const ac = await api('/hex/' + far.join(',')); if (my !== gen) return; for (const a of ac) { const p = normalize(a, ac.at); if (p) { p.got = Date.now(); put(p); flag(p); } } } catch {} }
       const sp = selected(); if (sp && !S.liveErr && Date.now() - (sp.got || 0) > (remote() && !S.follow ? 45e3 : 20e3)) try { const now = Date.now(), p = (await api('/hex/' + sp.hex)).map(a => normalize(a, now)).find(Boolean); if (my !== gen) return; if (p) { p.got = now; put(p); flag(p); } } catch {}
-      S.ttl = Math.max(75e3, list.length * (pace() + 1500) * 1.5 + 30e3); const T = Date.now(); for (const [h, p] of S.planes) if (p.snap ? T - p.t > OLD : !S.liveErr && T - (p.got || 0) > ttl(p) || T - (p.got || T) > 600e3) { S.planes.delete(h); S.flags.delete(h); }
+      S.ttl = Math.max(75e3, list.length * (many() + 1500) * 1.5 + 30e3); const T = Date.now();
+      // מטוס שנעלם מאזור שמתעדכן נמחק. מטוס מחוץ לאזור, או כשהמקור חסום, ממשיך כמשוער
+      for (const [h, p] of S.planes) { if (T - p.t > OLD) { S.planes.delete(h); S.flags.delete(h); } else if (!p.snap && T - (p.got || 0) > ttl(p)) { if (!S.liveErr && list.some(([a, o, r]) => dist(a, o, p.lat, p.lon) < r * .9)) { S.planes.delete(h); S.flags.delete(h); } else p.snap = true; } }
+      move.prune(h => S.planes.has(h));
       compare(); for (const h of S.cmp.dev.keys()) flag(S.planes.get(h));
       S.air = mergeRoutes(assessZones(S.zones, S.runs), S.cmp); renderAir();
       status(); renderPlanes(); renderLog(); checkWatches(); if (S.sel) card(); if (L.gps) drawLayers();
-      await sleep(list.length === 1 ? Math.max(5000, pace()) : pace());
+      await sleep(list.length === 1 ? pace() : many());
       if (key !== map.getCenter().toString() + map.getZoom()) break;
     }
   }
@@ -559,7 +583,7 @@ async function milLoop() {
   const my = gen;
   while (my === gen && S.mode === 'live') {
     if (!document.hidden) try { const ac = await api('/mil'), now = Date.now(); if (my !== gen) return; for (const a of ac) { const p = normalize(a, ac.at); if (p && now - p.t < 120e3) { p.got = now; put(p); flag(p); } } renderPlanes(); } catch {}
-    await sleep(remote() ? 120e3 : 30e3);
+    await sleep(remote() ? Math.max(60e3, PACE.min * 6) : 30e3);
   }
 }
 async function worldSearch() {
@@ -583,7 +607,7 @@ function start() {
   S.follow = false; S.axes = []; S.axisSel = null; axesAt = 0;
   clearInterval(simTimer); S.sim = null; $('#sim').hidden = true; gen++;
   Object.assign(S, { planes: new Map(), trails: {}, events: [], runs: [], grid: null, routes: {}, cmp: { dev: new Map(), avoid: {}, via: {}, checked: 0 }, prevLevels: null, seeded: 0, trace: new Map(), snapT: 0, air: { zones: [] }, sel: null, liveErr: '', lastLive: 0 }); S.flags.clear();
-  S.mode = proxyUrl() ? 'live' : 'snap'; card(); refresh(); loadSnapshot(); if (S.mode === 'live') { liveLoop(); milLoop(); } loadBot();
+  began = Date.now(); S.mode = proxyUrl() ? 'live' : 'snap'; card(); refresh(); loadSnapshot(); if (S.mode === 'live') { liveLoop(); milLoop(); } loadBot();
 }
 function startSim() {
   gen++; clearInterval(simTimer); S.follow = false; S.axes = []; S.axisSel = null; axesAt = 0; S.mode = 'sim'; status();
@@ -642,7 +666,7 @@ function renderHealth() {
   out.push(row(H ? age <= 25 : null, 'איסוף אוטומטי', H ? `נתון אחרון ${ago(Date.now() - H.t)}. ${day} מחזורים ב-24 שעות, היעד 130.` : 'אין עדיין דוח מהאוסף.'));
   out.push(row(!u ? null : P?.version === VERSION ? true : P ? false : null, 'מתווך', !u ? 'לא הוגדר.' : !P ? 'בודק.' : P.version === VERSION ? `גרסה ${VERSION}, זהה למאגר.` : P.version ? `פרוסה גרסה ${esc(P.version)}, ובמאגר ${VERSION}. צריך להדביק את הקובץ החדש.` : `הגרסה הפרוסה לא מזדהה. במאגר: ${VERSION}. צריך להדביק את הקובץ החדש.`));
   if (P?.version) out.push(row(!!P.clock, 'שעון האיסוף', P.clock ? 'המתווך מפעיל את האוסף כל 10 דקות.' : 'חסר סוד GITHUB_TOKEN, ולכן האיסוף תלוי בתזמון של GitHub.'));
-  if (S.mode === 'live') out.push(row(!S.liveErr, 'נתון חי', S.liveErr ? esc(S.liveErr) : S.lastLive ? `עודכן ${hhmm(S.lastLive)}${S.src ? `, מקור ${esc(S.src)}` : ''}.` : 'מתחבר.'));
+  if (S.mode === 'live') out.push(row(!S.liveErr, 'נתון חי', S.liveErr ? esc(S.liveErr) : S.lastLive ? `עודכן ${since(S.lastLive)}${S.src ? `, מקור ${esc(S.src)}` : ''}.` : 'מתחבר.'));
   for (const [n, x] of Object.entries(H?.sources || {})) out.push(row(x.okAt && (!x.failAt || x.okAt >= x.failAt), esc(n), `${x.today || 0} בקשות היום${x.cap ? ` מתוך ${x.cap}` : ''}.${x.failAt ? ` כשל אחרון ${ago(Date.now() - x.failAt)}${x.err ? `: ${esc(x.err)}` : ''}.` : ''}`));
   morph($('#health'), out.join(''));
 }
@@ -672,6 +696,6 @@ await ready;
 window.skywatch = { S, map, W }; renderWatches(); show(null);
 new URLSearchParams(location.search).has('sim') ? startSim() : (start(), location.hash.length > 1 && fromHash());
 window.introReady?.();
-setInterval(() => { if (S.mode === 'live') drawPlanes(); }, 1000);
-setInterval(() => { if (S.mode !== 'sim' && !document.hidden) loadSnapshot(); }, 120e3);
-setInterval(status, 20e3);
+animate();
+setInterval(() => { if (S.mode !== 'sim' && !document.hidden) loadSnapshot(); }, 60e3);
+setInterval(status, 5000); addEventListener('resize', status);

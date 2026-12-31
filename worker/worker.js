@@ -3,9 +3,10 @@
 // 2. בוט טלגרם שמודיע כשטיסה או מטוס ממריאים ונוחתים. פועל רק אם הוגדרו TELEGRAM_TOKEN ומאגר KV בשם WATCH.
 // גרסה 2: מסלול מלא מאז ההמראה, ועדכונים על מדינות, שיבושי GPS ושינוי נתיב.
 // גרסה 3: שעון שמפעיל את האוסף, מתג מוות, מטמון שמחזיר נתון ישן כשהמקור חסום, ונקודות /version ו-/health.
-// סודות לא חובה: GITHUB_TOKEN (הפעלת האוסף), ADSBLOL_KEY (מכסה יומית כפולה). משתנה לא חובה: DATA_REPO.
+// גרסה 3.1: FlyItalyADSB כמקור ראשי כשיש מפתח, מטמון קצר, תקציב לפי מה שהמקור מדווח, וקצב מומלץ לדפדפן (X-Next).
+// סודות לא חובה: FLYITALY_KEY (המקור החי היציב), GITHUB_TOKEN (הפעלת האוסף), ADSBLOL_KEY (מכסה יומית כפולה). משתנה לא חובה: DATA_REPO.
 // משתנים: ALLOWED_ORIGIN, TELEGRAM_TOKEN (סוד), TELEGRAM_CHATS (לא חובה). הוראות ב-README.
-const VERSION = '3.0.0';
+const VERSION = '3.1.0';
 // Cloudflare מקבל כאן רק ייצוא של פונקציות. ייצוא של טקסט או אובייקט מונע את העלאת ה-Worker
 export const workerVersion = () => VERSION;
 export const alertOptions = () => OPTS;
@@ -19,34 +20,53 @@ const ROUTES = [
   [/^\/sqk\/(\d{4})$/, m => [`/v2/sqk/${m[1]}`, `/v2/sqk/${m[1]}`]],
   [/^\/mil$/, () => ['/v2/mil', '/v2/mil']],
 ];
-const UPSTREAM = [['adsb.fi', 'https://opendata.adsb.fi/api'], ['adsb.lol', 'https://api.adsb.lol']];
-
-// מקור שחסם אותנו מקבל מנוחה של חצי דקה, במקום שנמשיך להעמיס עליו
-const rest = {}, seen = {}; // seen: מה כל מקור החזיר לאחרונה, לבדיקת תקלות. נשמר בזיכרון בלבד
-const note = (i, code) => { const n = UPSTREAM[i][0], x = (seen[n] ??= { ok: 0, fail: 0 }); code === 200 ? (x.ok++, x.okAt = Date.now()) : (x.fail++, x.failAt = Date.now(), x.code = code); };
-export const lolHeaders = env => ({ 'User-Agent': 'skywatch-map (personal, non-commercial)', ...(env?.ADSBLOL_KEY && { 'x-api-key': env.ADSBLOL_KEY }) });
+const UA = { 'User-Agent': 'skywatch-map (personal, non-commercial)' };
+export const lolHeaders = env => ({ ...UA, ...(env?.ADSBLOL_KEY && { 'x-api-key': env.ADSBLOL_KEY }) });
+// סדר המקורות. next: כל כמה שניות מותר לדפדפן לשאול. מקור עם מפתח אישי בא ראשון, כי המכסה שלו לא משותפת עם אתרים אחרים ב-Cloudflare
+const sources = env => [
+  env?.FLYITALY_KEY && { name: 'FlyItalyADSB', next: 5, url: m => 'https://api.flyitalyadsb.com/api/aircraft' + m[1], headers: { ...UA, 'X-Api-Key': env.FLYITALY_KEY } },
+  env?.ADSBLOL_KEY && { name: 'adsb.lol', next: 30, url: m => 'https://api.adsb.lol' + m[1], headers: lolHeaders(env) },
+  { name: 'adsb.fi', next: 10, url: m => 'https://opendata.adsb.fi/api' + m[0], headers: UA },
+  !env?.ADSBLOL_KEY && { name: 'adsb.lol', next: 20, url: m => 'https://api.adsb.lol' + m[1], headers: UA },
+].filter(Boolean);
+// מקור שחסם אותנו מקבל מנוחה, במקום שנמשיך להעמיס עליו. seen: מה כל מקור החזיר, לבדיקת תקלות. בזיכרון בלבד
+const rest = {}, seen = {};
+const note = (n, code) => { const x = (seen[n] ??= { ok: 0, fail: 0 }); code === 200 ? (x.ok++, x.okAt = Date.now()) : (x.fail++, x.failAt = Date.now(), x.code = code); return x; };
+/** תקציב לפי הכותרות של המקור עצמו. מחזיר כמה שניות להמתין בין בקשות, ועוצר ב-95% מהמכסה החודשית */
+export function budget(name, h, now = Date.now()) {
+  const used = +h.get('X-FIA-Used-Month'), quota = +h.get('X-FIA-Quota-Month'), left = h.get('x-ratelimit-remaining'), lim = parseInt(h.get('x-ratelimit-limit')), x = (seen[name] ??= { ok: 0, fail: 0 });
+  if (quota) {
+    const d = new Date(now), end = Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 1), part = (now - Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1)) / (end - Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1)); Object.assign(x, { used, quota });
+    if (used >= quota * .95) rest[name] = end; return used > quota * (part + .1) ? 15 : 5;
+  }
+  if (left !== null && lim) Object.assign(x, { used: lim - left, quota: lim }); return null;
+}
 async function flights(path, env) {
   const hit = ROUTES.map(([re, f]) => { const m = path.match(re); return m && f(m); }).find(Boolean);
   if (!hit) return { status: 404 };
   let last = 502, empty = null;
-  for (let i = 0; i < UPSTREAM.length; i++) {
-    if ((rest[i] || 0) > Date.now()) { last = 429; continue; }
+  for (const s of sources(env)) {
+    if ((rest[s.name] || 0) > Date.now()) { last = 429; continue; }
     try {
-      const r = await fetch(UPSTREAM[i][1] + hit[i], { headers: i ? lolHeaders(env) : { 'User-Agent': 'skywatch-map (personal, non-commercial)' }, signal: AbortSignal.timeout(12000) });
-      note(i, r.status);
-      if (!r.ok) { last = r.status; if (r.status === 429 || r.status === 403) { last = 429; rest[i] = Date.now() + (i ? 300e3 : 30e3); } continue; } // ל-adsb.lol מכסה יומית, ולכן מנוחה ארוכה יותר
-      const body = await r.text();
-      // תשובה ריקה בחיפוש מטוס בודד: בודקים גם במקור השני
-      if (i === 0 && !path.startsWith('/point/') && /"ac"\s*:\s*\[\s*\]/.test(body)) { empty = body; continue; }
-      return { status: 200, body, source: UPSTREAM[i][0] };
-    } catch { last = 504; note(i, 504); }
+      const r = await fetch(s.url(hit), { headers: s.headers, signal: AbortSignal.timeout(12000) }), next = budget(s.name, r.headers) ?? s.next;
+      note(s.name, r.status);
+      if (!r.ok) {
+        last = r.status; // 429: עומס, מנוחה קצרה או מה שהמקור ביקש. 401/403: סירוב, לא מנסים שוב שעה
+        if (r.status === 429) rest[s.name] = Math.max(rest[s.name] || 0, Date.now() + Math.min(3600, Math.max(5, +r.headers.get('Retry-After') || (s.name === 'adsb.lol' ? 120 : 15))) * 1000);
+        else if (r.status === 401 || r.status === 403) { last = 429; rest[s.name] = Date.now() + 3600e3; } continue;
+      }
+      const body = await r.text(), res = { status: 200, body, source: s.name, next };
+      // תשובה ריקה בחיפוש מטוס בודד: בודקים גם במקור הבא
+      if (!path.startsWith('/point/') && /"ac"\s*:\s*\[\s*\]/.test(body)) { empty ??= res; continue; }
+      return res;
+    } catch { last = 504; note(s.name, 504); }
   }
-  return empty ? { status: 200, body: empty, source: UPSTREAM[0][0] } : { status: last === 429 ? 429 : 502 };
+  return empty || { status: last === 429 ? 429 : 502 };
 }
 
 export default {
   async fetch(req, env = {}, ctx = {}) {
-    const cors = { 'Access-Control-Allow-Origin': env.ALLOWED_ORIGIN || '*', 'Access-Control-Expose-Headers': 'X-Source, X-Stale', Vary: 'Origin' };
+    const cors = { 'Access-Control-Allow-Origin': env.ALLOWED_ORIGIN || '*', 'Access-Control-Expose-Headers': 'X-Source, X-Stale, X-Next', Vary: 'Origin' };
     const reply = (status, body, extra = {}) => new Response(body, { status, headers: { 'Content-Type': 'application/json; charset=utf-8', ...cors, ...extra } });
     if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: { ...cors, 'Access-Control-Allow-Methods': 'GET' } });
     const url = new URL(req.url), path = url.pathname.replace(/^\/api/, '').replace(/\/$/, '');
@@ -56,7 +76,7 @@ export default {
     }
     if (req.method !== 'GET') return reply(405, '{"error":"method"}');
     if (path === '/version') return reply(200, JSON.stringify({ version: VERSION }), { 'Cache-Control': 'no-store' });
-    if (path === '/health') return reply(200, JSON.stringify({ version: VERSION, now: Date.now(), clock: !!env.GITHUB_TOKEN, telegram: botReady(env), lolKey: !!env.ADSBLOL_KEY, sources: seen }), { 'Cache-Control': 'no-store' });
+    if (path === '/health') return reply(200, JSON.stringify({ version: VERSION, now: Date.now(), clock: !!env.GITHUB_TOKEN, telegram: botReady(env), lolKey: !!env.ADSBLOL_KEY, italyKey: !!env.FLYITALY_KEY, sources: seen }), { 'Cache-Control': 'no-store' });
     if (path === '/telegram/info') { const b = botReady(env) ? await tg(env, 'getMe') : null; return reply(200, JSON.stringify({ bot: b?.ok ? b.result.username : null }), { 'Cache-Control': 'max-age=300' }); }
     if (path === '/telegram/setup') { // קובע שהבוט ישלח הודעות לכתובת הזו. אין בפעולה הזו פרמטרים מבחוץ
       if (!botReady(env)) return reply(400, JSON.stringify({ ok: false, error: 'missing TELEGRAM_TOKEN or KV binding WATCH' }));
@@ -78,14 +98,14 @@ export default {
       if (!r?.ok) return reply(502, '{"error":"photo"}');
       const res = reply(200, await r.text(), { 'Cache-Control': 'public, max-age=3600' }); if (cache) ctx.waitUntil?.(cache.put(key, res.clone())); return res;
     }
-    // נתון חי: מטמון של 20 שניות. עותק נוסף נשמר 15 דקות ומוחזר, עם גילו, כשכל המקורות חסומים
+    // נתון חי: מטמון קצר, מעט פחות מהקצב המומלץ, כך שכל הצופים באותו אזור חולקים בקשה אחת. עותק נוסף נשמר 15 דקות ומוחזר, עם גילו, כשכל המקורות חסומים
     const oldKey = new Request(url.origin + '/last' + path), r = await flights(path, env);
     if (r.status !== 200) {
       const old = r.status === 404 ? null : await cache?.match(oldKey);
-      if (old) { const age = Math.round((Date.now() - +old.headers.get('X-Saved')) / 1000); return reply(200, old.body, { 'Cache-Control': 'public, max-age=10', 'X-Source': old.headers.get('X-Source') || '', 'X-Stale': String(age) }); }
+      if (old) { const age = Math.round((Date.now() - +old.headers.get('X-Saved')) / 1000); return reply(200, old.body, { 'Cache-Control': 'public, max-age=10', 'X-Source': old.headers.get('X-Source') || '', 'X-Stale': String(age), 'X-Next': '20' }); }
       return reply(r.status, JSON.stringify({ error: r.status === 404 ? 'unknown path' : 'upstream' }));
     }
-    const res = reply(200, r.body, { 'Cache-Control': 'public, max-age=20', 'X-Source': r.source });
+    const res = reply(200, r.body, { 'Cache-Control': `public, max-age=${Math.min(20, r.next - 1)}`, 'X-Source': r.source, 'X-Next': String(r.next) });
     if (cache) ctx.waitUntil?.(Promise.all([cache.put(key, res.clone()), cache.put(oldKey, reply(200, r.body, { 'Cache-Control': 'public, max-age=900', 'X-Source': r.source, 'X-Saved': String(Date.now()) }))]));
     return res;
   },

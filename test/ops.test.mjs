@@ -63,3 +63,10 @@ test('אוסף: תקציב, דילוג על ריצה כפולה, גיבוי וש
   await writeFile(path.join(dir, 'history.json'), '{"runs":[[1,'); h.t = 0; await writeFile(path.join(dir, 'health.json'), JSON.stringify(h)); const b = await collect(dir); assert.equal(b.runs, 2); // הגיבוי ועוד הריצה החדשה
   h = await J('health.json'); h.t = 0; h.sources['adsb.lol'].today = 400; await writeFile(path.join(dir, 'health.json'), JSON.stringify(h)); const n = hit['api.adsb.lol']; await collect(dir); assert.equal(hit['api.adsb.lol'], n); // ב-80% מהמכסה מפסיקים
 });
+test('מקורות: מפתח אישי קודם, סירוב לא חוזר, ותקציב חודשי נעצר ב-95%', async () => {
+  const hosts = [], env = { FLYITALY_KEY: 'k_secret' }, get = (p, e = env) => worker.fetch(new Request('https://x' + p), e); let used = 100, code = 200;
+  globalThis.fetch = async (u, o) => { const h = new URL(u).host; hosts.push(h); if (/italy/.test(h)) { assert.equal(o.headers['X-Api-Key'], 'k_secret'); assert.match(String(u), /\/api\/aircraft\/v2\//); return new Response('{"ac":[{"hex":"a"}]}', { status: code, headers: { 'X-FIA-Used-Month': String(used), 'X-FIA-Quota-Month': '300000' } }); } return new Response('{"ac":[]}', { status: 403 }); };
+  let r = await get('/point/32/35/250'); assert.equal(r.headers.get('X-Source'), 'FlyItalyADSB'); assert.equal(r.headers.get('X-Next'), '5'); assert.match(r.headers.get('Cache-Control'), /max-age=4$/); assert.deepEqual(hosts, ['api.flyitalyadsb.com']);
+  used = 299000; await get('/point/33/35/250'); hosts.length = 0; r = await get('/point/34/35/250'); assert(!hosts.includes('api.flyitalyadsb.com')); assert.notEqual(r.status, 200);
+  assert.doesNotMatch(await (await get('/health')).text(), /k_secret/); hosts.length = 0; await get('/point/35/35/250'); assert(!hosts.includes('opendata.adsb.fi'), 'refused source must rest');
+});
