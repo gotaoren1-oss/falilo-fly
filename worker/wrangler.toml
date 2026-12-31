@@ -1,0 +1,15 @@
+name = "skywatch-proxy"
+main = "worker.js"
+compatibility_date = "2026-01-01"
+
+[triggers]
+crons = ["* * * * *"]
+
+# לבוט הטלגרם: wrangler kv namespace create WATCH, ומדביקים כאן את המזהה
+# [[kv_namespaces]]
+# binding = "WATCH"
+# id = "KV_ID"
+
+# [vars]
+# ALLOWED_ORIGIN = "https://YOUR-NAME.github.io"
+# את הטוקן לא כותבים כאן: wrangler secret put TELEGRAM_TOKEN

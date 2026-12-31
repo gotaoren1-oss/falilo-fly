@@ -1,0 +1,16 @@
+{
+  "name": "falilo-skywatch",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node server.mjs",
+    "collect": "node scripts/collect.mjs",
+    "test": "node --test test/*.test.mjs",
+    "e2e": "playwright test"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.66.0",
+    "axe-core": "^4.10.0"
+  }
+}

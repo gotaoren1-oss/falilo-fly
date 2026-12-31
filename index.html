@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>FALILO SKYWATCH: מפת טיסות חיה</title>
+<meta name="description" content="מפת מטוסים חיה בעברית: חיפוש, מעקב, זיהוי שינויי נתיב ואזהרות מסע">
+<meta name="theme-color" content="#0c1a2b">
+<meta property="og:title" content="FALILO SKYWATCH"><meta property="og:description" content="מפת טיסות חיה וזיהוי שינויי נתיב"><meta property="og:type" content="website"><meta property="og:image" content="img/share.jpg">
+<link rel="icon" href="img/favicon.png" type="image/png"><link rel="apple-touch-icon" href="img/apple-touch-icon.png"><link rel="manifest" href="manifest.webmanifest">
+<script>
+// מסך הפתיחה מוצג פעם אחת בכל ביקור, ולא כשנכנסים בקישור ישיר לטיסה, למדינה או להדמיה
+(function () { var on = true; try { on = !sessionStorage.getItem('sw-intro') && localStorage.getItem('sw-intro-off') !== '1'; } catch (e) {} if (location.hash.length > 1 || /[?&]sim/.test(location.search)) on = false; if (!on) document.documentElement.classList.add('no-intro'); })();
+</script>
+<link rel="stylesheet" href="vendor/maplibre-gl.css"><link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+<div id="intro" role="dialog" aria-modal="true" aria-label="FALILO SKYWATCH">
+  <picture>
+    <source media="(orientation: landscape)" type="image/webp" srcset="img/open-l-960.webp 960w, img/open-l-1440.webp 1440w, img/open-l-1920.webp 1920w, img/open-l-2560.webp 2560w" sizes="max(100vw, 178vh)">
+    <img src="img/open-p-720.webp" srcset="img/open-p-480.webp 480w, img/open-p-720.webp 720w, img/open-p-1080.webp 1080w" sizes="max(100vw, 57vh)" alt="FALILO SKYWATCH, מטוסים ומגדל פיקוח בלילה" fetchpriority="high" decoding="async">
+  </picture>
+  <div class="go"><button id="enter" type="button">כניסה למפה</button></div>
+</div>
+<div id="app">
+<h1 class="sr">FALILO SKYWATCH, מפת טיסות חיה</h1><p class="sr" id="live" role="status"></p>
+<main id="map" aria-label="מפת מטוסים"></main>
+
+<header id="bar">
+  <div class="brand" aria-hidden="true"><img src="img/emblem.webp" width="34" height="34" alt=""><span>FALILO<small>SKYWATCH</small></span></div>
+  <button id="status" type="button" aria-haspopup="dialog"><i></i><span>טוען נתונים</span></button><button id="gear" type="button">הגדרות</button>
+</header>
+
+<aside id="panel" aria-label="חיפוש וניתוח">
+  <button id="grab" type="button" aria-label="הרחבה או צמצום של החלונית"></button>
+  <p id="notice" class="warn" role="status" hidden></p>
+  <div class="tabs" role="tablist" aria-label="תצוגות">
+    <button role="tab" id="tab-planes" aria-controls="pane-planes" aria-selected="true">מטוסים</button>
+    <button role="tab" id="tab-air" aria-controls="pane-air" aria-selected="false">מרחב אווירי <b id="air-badge" hidden></b></button>
+    <button role="tab" id="tab-risk" aria-controls="pane-risk" aria-selected="false">לאן לטוס</button>
+    <button role="tab" id="tab-log" aria-controls="pane-log" aria-selected="false">אירועים</button>
+  </div>
+  <section id="pane-planes" role="tabpanel" aria-labelledby="tab-planes">
+    <form id="search" role="search">
+      <input id="q" type="search" placeholder="LY001, רישום או דגם" aria-label="חיפוש מטוס" autocomplete="off">
+      <button type="submit" id="world" title="חיפוש מחוץ לאזור המוצג">חיפוש עולמי</button>
+    </form>
+    <div id="kinds" class="chips" role="group" aria-label="סוג מטוס"></div>
+    <details id="more"><summary>סינון נוסף <span id="more-n"></span></summary>
+      <div class="grid2">
+        <label>גובה מ־ (מטר)<input id="alt0" type="number" min="0" max="20000" step="100" placeholder="0" inputmode="numeric"></label>
+        <label>עד<input id="alt1" type="number" min="0" max="20000" step="100" placeholder="20000" inputmode="numeric"></label>
+        <label>מהירות מ־ (קמ״ש)<input id="spd0" type="number" min="0" max="2500" step="10" placeholder="0" inputmode="numeric"></label>
+        <label>מדינת רישום<select id="country"><option value="">הכול</option></select></label>
+      </div>
+      <label class="check"><input id="only-alert" type="checkbox"> רק מטוסים עם חריגה</label>
+      <label class="check"><input id="hide-ground" type="checkbox" checked> להסתיר מטוסים על הקרקע</label>
+      <button type="button" id="reset">איפוס סינון</button>
+    </details>
+    <div class="listhead"><span id="count"></span><select id="sort" aria-label="מיון"><option value="alert">חריגות תחילה</option><option value="alt">לפי גובה</option><option value="gs">לפי מהירות</option><option value="cs">לפי שם</option></select></div>
+    <ul id="list" tabindex="-1"></ul>
+  </section>
+  <section id="pane-air" role="tabpanel" aria-labelledby="tab-air" hidden><div id="air-head"></div><ul id="zones" tabindex="-1"></ul></section>
+  <section id="pane-risk" role="tabpanel" aria-labelledby="tab-risk" hidden>
+    <input id="rq" type="search" placeholder="חיפוש מדינה" aria-label="חיפוש מדינה" autocomplete="off">
+    <div id="rlv" class="chips" role="group" aria-label="רמת סיכון"><button type="button" data-l="4">לא לנסוע<span></span></button><button type="button" data-l="3">לשקול מחדש<span></span></button><button type="button" data-l="2">זהירות<span></span></button><button type="button" data-l="1">שגרה<span></span></button></div>
+    <div id="risk-head"></div><ul id="risk" tabindex="-1"></ul>
+    <p class="hint">הרמה היא המחמירה מבין אזהרות ארה"ב, בריטניה ו-EASA. שינוי חריג בתנועה האווירית מסומן בנפרד. זו אינה תחזית למלחמה, ולפני נסיעה כדאי לבדוק גם את <a href="https://www.gov.il/he/departments/dynamiccollectors/travel-warnings-nsc" target="_blank" rel="noopener">אזהרות המל"ל</a>.</p>
+  </section>
+  <section id="pane-log" role="tabpanel" aria-labelledby="tab-log" hidden><ul id="log" tabindex="-1"></ul></section>
+</aside>
+
+<div id="layers" role="group" aria-label="שכבות מפה">
+  <button data-l="focus" title="מציג בבירור רק מטוסים עם חריגה" aria-pressed="false">רק חריגות</button>
+  <button data-l="axes" title="הדרך שבה טיסות עוברות בדרך כלל" aria-pressed="true">נתיבים רגילים</button>
+  <button data-l="diff" title="איפה יש יותר או פחות תנועה מהרגיל" aria-pressed="false">צפיפות</button>
+  <button data-l="gps" title="איפה מטוסים משדרים מיקום לא מדויק" aria-pressed="false">שיבושי GPS</button>
+  <button data-l="zones" title="מדינות עם שינוי חריג בתנועה" aria-pressed="true">אזורים</button>
+  <button data-l="risk" title="צביעת מדינות לפי אזהרות מסע" aria-pressed="false">סיכון</button>
+  <button data-l="trails" title="הדרך שכל מטוס עבר" aria-pressed="false">שובלים</button>
+</div>
+<div id="legend"></div>
+<article id="card" hidden aria-label="פרטים"></article>
+
+<div id="sim" hidden>
+  <b>הדמיה, נתונים מומצאים</b><span id="sim-t"></span>
+  <button id="sim-play" type="button">השהיה</button><button id="sim-restart" type="button">מההתחלה</button><button id="sim-exit" type="button">יציאה</button>
+</div>
+
+<dialog id="settings">
+  <form method="dialog">
+    <h2>תצוגת המפה</h2>
+    <label class="rng">שמות מדינות<input id="ui-country" type="range" min="70" max="300" step="10"><output id="ui-country-o"></output></label>
+    <label class="rng">שמות ערים<input id="ui-city" type="range" min="70" max="250" step="10"><output id="ui-city-o"></output></label>
+    <label class="rng">גודל מטוסים<input id="ui-plane" type="range" min="70" max="220" step="10"><output id="ui-plane-o"></output></label>
+    <p class="hint"><button type="button" id="ui-reset">איפוס גדלים</button> <span id="map-ver"></span></p>
+    <h2>הודעות בטלגרם</h2>
+    <p id="set-tg"></p>
+    <h2>מקור הנתונים</h2>
+    <p id="set-state"></p>
+    <label>כתובת מתווך לנתונים חיים<input id="set-proxy" type="url" dir="ltr" placeholder="https://skywatch-proxy.name.workers.dev"></label>
+    <p class="hint">נשמר בדפדפן הזה בלבד. כדי להפעיל לכל המבקרים, מכניסים את הכתובת לקובץ <code>js/config.js</code>.</p>
+    <label class="check"><input id="set-intro" type="checkbox"> להציג את מסך הפתיחה בתחילת כל ביקור</label>
+    <label class="check"><input id="set-notify" type="checkbox"> התראת דפדפן כשאזור נעשה חריג</label>
+    <div class="row"><button value="save" id="set-save">שמירה</button><button value="sim" id="set-sim">הפעלת הדמיה</button><button value="close">סגירה</button></div>
+    <p class="hint">נתונים: <a href="https://adsb.fi" target="_blank" rel="noopener">adsb.fi</a>, <a href="https://adsb.lol" target="_blank" rel="noopener">adsb.lol</a> (ODbL), <a href="https://www.adsbdb.com" target="_blank" rel="noopener">adsbdb</a>, <a href="https://www.planespotters.net" target="_blank" rel="noopener">planespotters.net</a>, <a href="https://aviationweather.gov" target="_blank" rel="noopener">AviationWeather.gov</a>, <a href="https://www.easa.europa.eu/en/domains/air-operations/czibs" target="_blank" rel="noopener">EASA</a>. לא לשימוש בניווט או בהחלטות בטיחות.</p>
+  </form>
+</dialog>
+</div>
+<script>
+// פתיחה: כפתור, Escape, או מעבר אוטומטי 6 שניות אחרי שהמפה מוכנה
+(function () {
+  var el = document.getElementById('intro'), app = document.getElementById('app'), t; if (document.documentElement.classList.contains('no-intro')) return;
+  app.inert = true;
+  window.closeIntro = function () { if (!el) return; clearTimeout(t); app.inert = false; el.classList.add('out'); try { sessionStorage.setItem('sw-intro', '1'); } catch (e) {} var x = el; el = null; removeEventListener('keydown', key); setTimeout(function () { x.remove(); }, 600); };
+  function key(e) { if (e.key === 'Escape') closeIntro(); } addEventListener('keydown', key);
+  document.getElementById('enter').onclick = closeIntro;
+  window.introReady = function () { t = setTimeout(closeIntro, 6000); }; setTimeout(function () { if (el) closeIntro(); }, 15000);
+})();
+if (location.protocol === 'file:') document.querySelector('#status span').textContent = 'יש להריץ node server.mjs או להעלות ל-GitHub Pages';</script>
+<script src="vendor/maplibre-gl.js" defer></script><script type="module" src="js/app.js"></script>
+</body></html>

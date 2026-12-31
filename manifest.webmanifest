@@ -1,0 +1,2 @@
+{ "name": "FALILO SKYWATCH", "short_name": "SKYWATCH", "description": "מפת טיסות חיה וזיהוי שינויי נתיב", "lang": "he", "dir": "rtl", "start_url": "./", "display": "standalone", "background_color": "#040c1c", "theme_color": "#0c1a2b",
+  "icons": [{ "src": "img/icon-192.png", "sizes": "192x192", "type": "image/png" }, { "src": "img/icon-512.png", "sizes": "512x512", "type": "image/png" }] }

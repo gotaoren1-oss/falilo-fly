@@ -1,0 +1,573 @@
+import cfg from './config.js';
+import { dist, greatCircle, crossTrack, project, prepZones } from './geo.js';
+import { normalize, unpack, KINDS } from './aircraft.js';
+import { measure, assessZones, gridDiff, inspect, compareRoutes, mergeRoutes, pastFlights, devText } from './detect.js';
+import { countryRisk, LEVELS } from './risk.js';
+import { heOf } from './country.js';
+import { explain, isOff, axes, typical, line } from './explain.js';
+import { variants } from '../worker/worker.js';
+import { Sim } from './sim.js';
+
+const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+/* עדכון במקום: רכיב קיים נשאר, ורק מה שהשתנה מוחלף. כך לחיצה, פוקוס וגלילה לא הולכים לאיבוד ברענון */
+function morph(el, html) { if (el._html === html) return; el._html = html; const t = document.createElement('template'); t.innerHTML = html; sync(el, t.content); }
+function sync(a, b) {
+  const keyed = new Map(); for (const c of a.children) if (c.dataset.k) keyed.set(c.dataset.k, c);
+  const want = [...b.childNodes]; want.forEach((n, i) => {
+    const cur = a.childNodes[i], k = n.dataset?.k, old = k && keyed.get(k);
+    if (old) { if (old !== cur) a.insertBefore(old, cur || null); one(old, n); }
+    else if (cur && !k && !cur.dataset?.k && cur.nodeType === n.nodeType && cur.nodeName === n.nodeName && (cur.id || '') === (n.id || '')) one(cur, n); else a.insertBefore(n, cur || null);
+  });
+  while (a.childNodes.length > want.length) a.lastChild.remove();
+}
+function one(o, n) {
+  if (o.nodeType !== 1) { if (o.nodeValue !== n.nodeValue) o.nodeValue = n.nodeValue; return; }
+  for (const { name } of [...o.attributes]) if (!n.hasAttribute(name)) o.removeAttribute(name);
+  for (const { name, value } of n.attributes) if (o.getAttribute(name) !== value) o.setAttribute(name, value);
+  if (!('keep' in o.dataset)) sync(o, n);
+}
+const store = { get(k) { try { return localStorage.getItem(k) || ''; } catch { return ''; } }, set(k, v) { try { localStorage.setItem(k, v); } catch {} } };
+const LOCAL = ['localhost', '127.0.0.1'].includes(location.hostname);
+const nf = n => Math.round(n).toLocaleString('en');
+const hhmm = t => new Date(t).toLocaleTimeString('he-IL', { hour: '2-digit', minute: '2-digit' });
+const ago = ms => { const m = Math.round(ms / 60e3); return m < 1 ? 'עכשיו' : m === 1 ? 'לפני דקה' : m < 90 ? `לפני ${m} דקות` : `לפני ${Math.round(m / 60)} שעות`; };
+
+const S = { mode: 'snap', planes: new Map(), trails: {}, flags: new Map(), runs: [], grid: null, events: [], risk: null, routes: {}, cmp: { dev: new Map(), avoid: {}, via: {}, checked: 0 }, axes: [], axisSel: null, sigmets: [], bot: undefined, follow: false, snapT: 0, air: { zones: [] }, sel: null, sim: null, zones: [], err: '', liveErr: '', partial: false, route: new Map(), lastLive: 0, prevLevels: null };
+const L = { axes: true, diff: false, gps: false, zones: true, trails: false, risk: false, focus: false };
+const UI = { country: 1, city: 1, plane: 1, ...(() => { try { return JSON.parse(store.get('sw-ui') || '{}'); } catch { return {}; } })() };
+const F = { q: '', kinds: new Set(Object.keys(KINDS)) };
+const proxyUrl = () => (store.get('sw-proxy') || cfg.proxy || (LOCAL ? '/api' : '')).replace(/\/$/, '');
+const dataBase = () => {
+  if (LOCAL) return 'data/';
+  let repo = cfg.repo;
+  if (!repo && location.hostname.endsWith('.github.io')) repo = location.hostname.split('.')[0] + '/' + (location.pathname.split('/').filter(Boolean)[0] || location.hostname);
+  return repo ? `https://raw.githubusercontent.com/${repo}/data/` : 'data/';
+};
+
+/* ================= מפה ================= */
+// צבעי המפה. ירוק ואדום שמורים לנתיבים, כתום וכחול לזהות המטוס
+const COL = { normal: '#35d07f', changed: '#ff4d4d', mil: '#ff9a1f', isr: '#4aa3ff', other: '#ffffff', more: '#ffd84d', less: '#8fa3a8', jam: '#c792ff' };
+const label = ['coalesce', ['get', 'name:he'], ['get', 'name:en'], ['get', 'name']];
+const text = (id, layer, filter, size, color, min, max, extra = {}) => ({ id, type: 'symbol', source: 'omt', 'source-layer': layer, filter, minzoom: min, maxzoom: max, layout: { 'text-field': label, 'text-font': ['Noto Sans Regular'], 'text-size': size, 'text-max-width': 8, ...extra }, paint: { 'text-color': color, 'text-halo-color': '#07121f', 'text-halo-width': 1.6 } });
+if (window.maplibregl) maplibregl.setRTLTextPlugin(new URL('vendor/rtl-text.js', location.href).href, false).catch(() => {});
+const noMap = msg => { const d = document.createElement('div'); d.id = 'nomap'; d.innerHTML = `<p>${msg}</p>`; $('#map').append(d); };
+const hasGL = (() => { try { const c = document.createElement('canvas'); return !!window.maplibregl && !!(c.getContext('webgl2') || c.getContext('webgl')); } catch { return false; } })();
+// בלי WebGL האתר ממשיך לעבוד בלי מפה: רשימה, חיפוש, ניתוח ואזהרות
+function flatMap() {
+  $('#legend').hidden = $('#layers').hidden = true;
+  noMap('הדפדפן הזה לא מצליח להציג מפה (WebGL). הרשימה, החיפוש והניתוח עובדים כרגיל.<br>כדי לראות מפה, אפשר להפעיל האצת גרפיקה בהגדרות הדפדפן.'); let c = { lng: cfg.start.center[0], lat: cfg.start.center[1] }, z = cfg.start.zoom; const cv = document.createElement('canvas');
+  const go = o => { if (o?.center) { const [lng, lat] = Array.isArray(o.center) ? o.center : [o.center.lng, o.center.lat]; c = { lng, lat }; } if (o?.zoom) z = o.zoom; };
+  const real = { getSource: () => undefined, getCanvas: () => cv, getCenter: () => c, getZoom: () => z, setZoom: v => { z = v; }, jumpTo: go, easeTo: go, fitBounds: b => go({ center: [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2] }), queryRenderedFeatures: () => [], getBounds: () => { const w = 360 / 2 ** z * 1.6, h = w * .55; return { getWest: () => c.lng - w / 2, getEast: () => c.lng + w / 2, getSouth: () => c.lat - h / 2, getNorth: () => c.lat + h / 2 }; }, touchZoomRotate: { disableRotation() {} }, once: (e, f) => { if (e === 'style.load') setTimeout(f); } };
+  return new Proxy(real, { get: (t, k) => t[k] ?? (() => {}) });
+}
+const map = !hasGL ? flatMap() : new maplibregl.Map({
+  container: 'map', ...cfg.start, minZoom: 2, maxZoom: 14, attributionControl: false, dragRotate: false, pitchWithRotate: false,
+  style: {
+    version: 8, glyphs: 'https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf',
+    sources: { omt: { type: 'vector', url: 'https://tiles.openfreemap.org/planet' } },
+    layers: [
+      { id: 'bg', type: 'background', paint: { 'background-color': '#1f3447' } },
+      { id: 'water', type: 'fill', source: 'omt', 'source-layer': 'water', paint: { 'fill-color': '#07121f' } },
+      { id: 'roads', type: 'line', source: 'omt', 'source-layer': 'transportation', minzoom: 8, filter: ['in', 'class', 'motorway', 'trunk', 'primary'], paint: { 'line-color': '#2b4763', 'line-width': 1 } },
+      { id: 'runway', type: 'line', source: 'omt', 'source-layer': 'aeroway', minzoom: 9, paint: { 'line-color': '#7d9599', 'line-width': ['interpolate', ['linear'], ['zoom'], 9, 1, 14, 8] } },
+      { id: 'border', type: 'line', source: 'omt', 'source-layer': 'boundary', filter: ['all', ['==', 'admin_level', 2], ['!=', 'maritime', 1]], paint: { 'line-color': '#87a3bd', 'line-width': ['interpolate', ['linear'], ['zoom'], 2, .8, 7, 1.8] } },
+      text('city', 'place', ['all', ['==', 'class', 'city'], ['<=', 'rank', 6]], 12, '#b3c4c6', 4.5, 14),
+      text('town', 'place', ['==', 'class', 'town'], 11, '#9db0b2', 8, 14),
+      text('country', 'place', ['==', 'class', 'country'], 13, '#e4ecea', 2, 9),
+    ],
+  },
+});
+map.touchZoomRotate.disableRotation(); map.getCanvas().setAttribute('aria-label', 'מפת מטוסים. חצים להזזה, פלוס ומינוס לזום. כל המטוסים מופיעים גם ברשימה');
+// כשל באריחי המפה: הודעה אחת ברורה, והמטוסים ממשיכים לעבוד
+map.on('error', e => { if (e.sourceId === 'omt' || /openfreemap/.test(e.error?.url || e.error?.message || '')) { if (S.mapErr) return; S.mapErr = true; S.fallback?.(true); notice(); } });
+map.on('sourcedata', e => { if (e.sourceId === 'omt' && e.tile && e.isSourceLoaded && S.mapErr) { S.mapErr = false; S.fallback?.(false); notice(); } });
+map.addControl(new maplibregl.AttributionControl({ compact: true, customAttribution: '<a href="https://adsb.fi">adsb.fi</a>, <a href="https://adsb.lol">adsb.lol</a>' }), 'bottom-left');
+map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'bottom-left');
+
+const SHAPES = {
+  airliner: 'M16 2c1.3 0 2 1.6 2 3.6V12l11 6.6v2.6L18 18v6.4l3.4 2.6v2L16 27.6 10.6 29v-2l3.4-2.6V18L3 21.2v-2.6L14 12V5.6C14 3.6 14.7 2 16 2z',
+  cargo: 'M16 2c1.8 0 2.8 1.6 2.8 3.8V11l10.7 5.6v4L18.8 18.2v6l4 2.8v2.2L16 27.8l-6.800 1.400V27l4-2.800v-6L2.500 20.600v-4L13.200 11V5.800C13.200 3.600 14.200 2 16 2z',
+  biz: 'M16 3c1 0 1.500 1.500 1.500 3.500V15l8.500 5v2l-8.500-2v3l4 2.500V27.500L16 26.500l-5.500 1V25.500l4-2.500v-3L6 22v-2l8.500-5V6.500C14.500 4.500 15 3 16 3z',
+  light: 'M16 5c1.200 0 1.800 1 1.800 2.500V11H29v3.600l-11.200 1L17.300 23l4 1.500v2h-10.600v-2l4-1.500-.5-7.400L3 14.600V11h11.200V7.500C14.200 6 14.800 5 16 5z',
+  heli: 'M7 5.600 14.300 13c.4-.6 1-1 1.700-1s1.300.4 1.700 1L25 5.600 26.400 7 18.500 15v3l7.900 7.800-1.400 1.400-7-7-.7 8h-2.600l-.7-8-7 7L5.600 25.800 13.500 18v-3L5.600 7z',
+  mil: 'M16 2l2.200 8L28 22v3l-9-2.400 1 3.600 2 1.800v1.500L16 28l-6 1.500V28l2-1.800 1-3.600L4 25v-3l9.800-12z',
+  other: 'M16 8l7 14-7-3.500L9 22z',
+};
+// לכל זהות: מילוי וקו מתאר. צבאי ישראלי: כחול עם מסגרת כתומה
+const LOOK = { other: [COL.other, '#07121f', 2.6], mil: [COL.mil, '#07121f', 2.6], isr: [COL.isr, '#07121f', 2.6], both: [COL.isr, COL.mil, 5] };
+const isIsr = p => p.country === 'ישראל', look = p => (p.kind === 'mil' ? isIsr(p) ? 'both' : 'mil' : isIsr(p) ? 'isr' : 'other');
+function addIcons() {
+  for (const k in SHAPES) for (const v in LOOK) {
+    const [fill, edge, w] = LOOK[v], cv = document.createElement('canvas'); cv.width = cv.height = 108; const g = cv.getContext('2d'); g.scale(3, 3); g.translate(2, 2);
+    const p = new Path2D(SHAPES[k]); g.lineJoin = 'round'; if (v === 'both') { g.strokeStyle = '#07121f'; g.lineWidth = 7; g.stroke(p); } g.strokeStyle = edge; g.lineWidth = w; g.stroke(p); g.fillStyle = fill; g.fill(p);
+    map.addImage(k + '-' + v, g.getImageData(0, 0, 108, 108), { pixelRatio: 3 });
+  }
+}
+function applyUI() {
+  const z = (a, b) => ['interpolate', ['linear'], ['zoom'], 2, a, 6, b], P = UI.plane;
+  map.setLayoutProperty('country', 'text-size', z(12 * UI.country, 17 * UI.country)); map.setLayoutProperty('country', 'text-padding', UI.country > 1.3 ? 0 : 2);
+  map.setLayoutProperty('city', 'text-size', 12 * UI.city); map.setLayoutProperty('town', 'text-size', 11 * UI.city);
+  map.setLayoutProperty('planes', 'icon-size', ['interpolate', ['linear'], ['zoom'], 3, ['*', .46 * P, ['get', 's']], 6, ['*', .72 * P, ['get', 's']], 10, ['*', 1.05 * P, ['get', 's']]]);
+  map.setLayoutProperty('plane-names', 'text-size', 11 * Math.sqrt(P));
+}
+const fc = (features = []) => ({ type: 'FeatureCollection', features });
+const src = id => map.getSource(id);
+const box = (la, lo, s) => ({ type: 'Polygon', coordinates: [[[lo, la], [lo + s, la], [lo + s, la + s], [lo, la + s], [lo, la]]] });
+
+const ready = Promise.all([new Promise(r => map.once('style.load', r)), fetch('data/zones.json').then(r => { if (!r.ok) throw 0; return r.json(); }).catch(() => { S.zoneErr = true; return { type: 'FeatureCollection', features: [] }; }), fetch('data/world.json').then(r => { if (!r.ok) throw 0; return r.json(); }).catch(() => ({ type: 'FeatureCollection', features: [] }))]).then(([, z, w]) => {
+  S.zones = prepZones(z); S.zoneFC = z; addIcons();
+  map.addSource('world', { type: 'geojson', data: w }); S.world = w;
+  // מפת גיבוי מקובץ מקומי, מוצגת רק כשהרקע המקוון לא נטען
+  map.addLayer({ id: 'fb-sea', type: 'background', layout: { visibility: 'none' }, paint: { 'background-color': '#07121f' } }, 'water');
+  map.addLayer({ id: 'fb-land', type: 'fill', source: 'world', layout: { visibility: 'none' }, paint: { 'fill-color': '#1f3447' } }, 'water');
+  map.addLayer({ id: 'fb-line', type: 'line', source: 'world', layout: { visibility: 'none' }, paint: { 'line-color': '#87a3bd', 'line-width': 1 } }, 'city');
+  S.fallback = on => ['fb-sea', 'fb-land', 'fb-line'].forEach(l => map.setLayoutProperty(l, 'visibility', on ? 'visible' : 'none')); if (S.mapErr) S.fallback(true);
+  map.addLayer({ id: 'risk', type: 'fill', source: 'world', layout: { visibility: 'none' }, paint: { 'fill-color': ['match', ['coalesce', ['feature-state', 'l'], 0], 1, '#4f8f8a', 2, '#d9b860', 3, '#e08a4a', 4, '#d6455f', '#000'], 'fill-opacity': ['case', ['>', ['coalesce', ['feature-state', 'l'], 0], 0], .42, 0] } }, 'city');
+  for (const id of ['diff', 'gps', 'usual', 'trails', 'sel', 'rings', 'planes']) map.addSource(id, { type: 'geojson', data: fc() });
+  map.addSource('zones', { type: 'geojson', data: z });
+  const zf = ['match', ['coalesce', ['feature-state', 'k'], 'none'], 'drop', COL.changed, 'surge', COL.more, 'jam', COL.jam, '#000'];
+  map.addLayer({ id: 'zones-f', type: 'fill', source: 'zones', paint: { 'fill-color': zf, 'fill-opacity': ['match', ['coalesce', ['feature-state', 'k'], 'none'], 'drop', .13, 'surge', .05, 'jam', .07, 0] } }, 'city');
+  map.addLayer({ id: 'zones-l', type: 'line', source: 'zones', paint: { 'line-color': zf, 'line-width': 1.6, 'line-opacity': ['match', ['coalesce', ['feature-state', 'k'], 'none'], 'none', 0, .55] } }, 'city');
+  const heat = (id, a, b) => map.addLayer({ id, type: 'fill', source: id, paint: { 'fill-antialias': false, 'fill-color': ['get', 'c'], 'fill-opacity': ['interpolate', ['linear'], ['get', 'v'], 0, a, 1, b] } }, 'city');
+  heat('diff', .14, .78); heat('gps', .15, .65);
+  const round = { 'line-cap': 'round', 'line-join': 'round' }, casing = (id, extra) => map.addLayer({ id: id + '-c', type: 'line', source: id, layout: round, paint: { 'line-color': '#07121f', 'line-width': ['+', ['get', 'w'], extra], 'line-opacity': ['*', .7, ['get', 'o']] } });
+  casing('usual', 2); map.addLayer({ id: 'usual', type: 'line', source: 'usual', layout: round, paint: { 'line-color': COL.normal, 'line-width': ['get', 'w'], 'line-opacity': ['get', 'o'] } });
+  casing('trails', 2.5); map.addLayer({ id: 'trails', type: 'line', source: 'trails', layout: round, paint: { 'line-color': ['get', 'c'], 'line-width': ['get', 'w'], 'line-opacity': ['get', 'o'] } });
+  map.addLayer({ id: 'trails-x', type: 'line', source: 'trails', filter: ['==', ['get', 'c'], COL.changed], paint: { 'line-color': '#fff', 'line-width': 1, 'line-opacity': ['*', .85, ['get', 'o']], 'line-dasharray': [4, 6] } });
+  map.addLayer({ id: 'sel', type: 'line', source: 'sel', paint: { 'line-color': '#c9d6d6', 'line-width': 1.3, 'line-dasharray': [2, 4] } });
+  map.addLayer({ id: 'rings', type: 'circle', source: 'rings', paint: { 'circle-radius': ['interpolate', ['linear'], ['zoom'], 3, 8, 8, 17], 'circle-color': ['get', 'c'], 'circle-opacity': .16, 'circle-stroke-color': ['get', 'c'], 'circle-stroke-width': 1.8 } });
+  map.addLayer({
+    id: 'planes', type: 'symbol', source: 'planes',
+    layout: { 'icon-image': ['get', 'i'], 'icon-rotate': ['get', 'r'], 'icon-rotation-alignment': 'map', 'icon-allow-overlap': true, 'icon-ignore-placement': true, 'symbol-sort-key': ['get', 'z'], 'icon-size': ['interpolate', ['linear'], ['zoom'], 3, ['*', .42, ['get', 's']], 6, ['*', .68, ['get', 's']], 10, ['*', 1, ['get', 's']]] },
+    paint: { 'icon-opacity': ['get', 'o'] },
+  });
+  // השמות בשכבה נפרדת: אם הגופן של המפה לא נטען, המטוסים עדיין מופיעים
+  map.addLayer({
+    id: 'plane-names', type: 'symbol', source: 'planes',
+    layout: { 'text-field': ['step', ['zoom'], ['case', ['==', ['get', 'sel'], 1], ['get', 'l'], ''], 6.5, ['get', 'l']], 'text-font': ['Noto Sans Regular'], 'text-size': 11, 'text-offset': [0, 1.5], 'text-anchor': 'top', 'symbol-sort-key': ['-', 9, ['get', 'z']] },
+    paint: { 'text-color': '#e9eee9', 'text-halo-color': '#07121f', 'text-halo-width': 1.4, 'text-opacity': ['get', 'o'] },
+  });
+  applyUI();
+  map.on('click', e => {
+    const at = (r, layers) => map.queryRenderedFeatures([[e.point.x - r, e.point.y - r], [e.point.x + r, e.point.y + r]], { layers })[0], f = at(7, ['planes']); if (f) return select(f.properties.hex);
+    const t = at(5, ['trails']); if (t) return select(t.properties.hex);
+    const u = at(5, ['usual']); if (u) return u.properties.hex ? select(u.properties.hex) : pickAxis(u.properties.a);
+    if (L.risk) { const c = map.queryRenderedFeatures(e.point, { layers: ['risk'] })[0]; if (c?.properties.iso) return openCountry(c.properties.iso); }
+    pickAxis(null); select(null);
+  });
+  for (const id of ['trails', 'usual']) { map.on('mousemove', id, () => (map.getCanvas().style.cursor = 'pointer')); map.on('mouseleave', id, () => (map.getCanvas().style.cursor = '')); }
+  map.on('dragstart', () => setFollow(false));
+  map.on('mousemove', 'planes', () => (map.getCanvas().style.cursor = 'pointer')); map.on('mouseleave', 'planes', () => (map.getCanvas().style.cursor = ''));
+});
+
+const say = t => { const el = $('#live'); if (el.textContent !== t) el.textContent = t; };
+function notice() {
+  const m = [S.zoneErr && 'קובץ המדינות לא נטען, ולכן ניתוח המרחב האווירי כבוי. רענון הדף אמור לפתור.', S.mapErr && 'רקע המפה לא נטען, ומוצגת מפה פשוטה. המטוסים עדיין מתעדכנים.', S.mode === 'live' && S.liveErr && `${S.liveErr}.${S.lastLive ? ` הנתון האחרון מ-${hhmm(S.lastLive)}.` : ''}`, S.mode === 'snap' && S.snapT && Date.now() - S.snapT > 45 * 60e3 && `הנתונים לא התעדכנו ${ago(Date.now() - S.snapT).replace('לפני ', 'כבר ')}. ייתכן שהאוסף ב-GitHub נעצר.`].filter(Boolean).join(' ');
+  const el = $('#notice'); if (el.textContent !== m) el.textContent = m; el.hidden = !m;
+}
+
+/* ================= סינון וציור ================= */
+const val = id => { const v = $(id).value; return v === '' ? null : +v; };
+const maxLevel = hex => Math.max(0, ...(S.flags.get(hex) || []).map(e => e.level));
+function passes(p, skipKind) {
+  if (!skipKind && !F.kinds.has(p.kind)) return false;
+  if (p.ground && $('#hide-ground').checked) return false;
+  const a0 = val('#alt0'), a1 = val('#alt1'), s0 = val('#spd0'), c = $('#country').value;
+  if (a0 !== null && !(p.alt * .3048 >= a0)) return false; if (a1 !== null && !(p.alt !== null && p.alt * .3048 <= a1)) return false;
+  if (s0 !== null && !(p.gs * 1.852 >= s0)) return false; if (c && p.country !== c) return false;
+  if ($('#only-alert').checked && !maxLevel(p.hex)) return false;
+  return !F.q || (iata && iata.includes(p.cs)) || F.q.split(/\s+/).every(w => `${p.cs} ${p.reg} ${p.hex} ${p.type} ${p.desc} ${p.country} ${KINDS[p.kind]} ${p.sq}`.toLowerCase().includes(w));
+}
+let shown = [], iata = null, order = { sig: '', ids: [] };
+function drawPlanes() {
+  if (!src('planes')) return;
+  const now = Date.now(), live = S.mode === 'live', pos = new Map();
+  src('planes').setData(fc(shown.map(p => {
+    let { lat, lon } = p;
+    if (live && !p.ground && p.gs > 50 && p.trk !== null) [lat, lon] = project(lat, lon, p.trk, p.gs * Math.min(45e3, Math.max(0, now - p.t)) / 3600e3);
+    const lv = maxLevel(p.hex), sel = p.hex === S.sel; pos.set(p.hex, [lon, lat]);
+    return { type: 'Feature', geometry: { type: 'Point', coordinates: [lon, lat] }, properties: { hex: p.hex, i: p.kind + '-' + look(p), r: p.trk ?? 0, l: p.cs || p.reg || p.hex, s: sel ? 1.45 : p.ground ? .75 : 1, z: sel ? 9 : lv * 2 + (look(p) !== 'other'), o: p.ghost ? .35 : L.focus && lv < 2 && !sel ? .16 : p.ground ? .6 : 1, sel: +sel } };
+  })));
+  src('rings').setData(fc(shown.filter(p => pos.has(p.hex) && (p.hex === S.sel || maxLevel(p.hex) >= 2)).map(p => ({ type: 'Feature', geometry: { type: 'Point', coordinates: pos.get(p.hex) }, properties: { c: maxLevel(p.hex) >= 2 ? COL.changed : COL.other } }))));
+  if (S.follow && pos.has(S.sel)) map.easeTo({ center: pos.get(S.sel), duration: S.mode === 'sim' ? 240 : 950, easing: t => t, padding: followPad() });
+}
+const followPad = () => (innerWidth <= 800 ? { top: 50, bottom: innerHeight * .55, left: 0, right: 0 } : { top: 0, bottom: 0, left: 320, right: 0 });
+function drawLines() {
+  if (!src('trails')) return;
+  const T = S.mode === 'sim' ? S.sim.t : Date.now(), out = [], us = [], pin = S.axisSel !== null && S.axes[S.axisSel];
+  for (const p of shown) {
+    const sel = p.hex === S.sel, dev = S.cmp.dev.has(p.hex); if (!(sel || L.trails || dev || maxLevel(p.hex) >= 2)) continue;
+    const t = S.trails[p.hex]; if (!t?.length) continue;
+    // ירוק כל עוד הטיסה בנתיב הרגיל שלה, אדום מהנקודה שבה יצאה ממנו, לבן כשאין למה להשוות
+    const past = pastFlights(S.routes, p.cs, T), known = past.length >= 3, base = known ? COL.normal : p.kind === 'mil' ? COL.mil : isIsr(p) ? COL.isr : COL.other;
+    let run = [], off = null; const flush = () => { if (run.length > 1 && (off || sel || L.trails || !known)) out.push({ type: 'Feature', geometry: { type: 'LineString', coordinates: run }, properties: { hex: p.hex, c: off ? COL.changed : base, w: sel ? 4 : off ? 3 : 1.6, o: S.sel && !sel ? .35 : off || sel ? 1 : .6 } }); };
+    for (const q of [...t, [p.t, p.lat, p.lon, p.alt, p.trk, dev || undefined]]) { const o = known && isOff(q, past); if (off !== null && o !== off) { run.push([q[2], q[1]]); flush(); run = [run.at(-1)]; } else run.push([q[2], q[1]]); off = o; }
+    flush();
+  }
+  const p = selected(), f = p && typical(pastFlights(S.routes, p.cs, T));
+  if (L.axes) S.axes.forEach((g, i) => us.push({ type: 'Feature', geometry: { type: 'LineString', coordinates: line(g.f) }, properties: { a: i, w: Math.min(6, 1.6 + Math.sqrt(g.hex.length) * .7) + (pin === g ? 1.5 : 0), o: pin ? (pin === g ? 1 : .2) : p ? .2 : .8 } }));
+  if (f) us.push({ type: 'Feature', geometry: { type: 'LineString', coordinates: line(f) }, properties: { hex: p.hex, w: 4, o: 1 } });
+  src('trails').setData(fc(out)); src('usual').setData(fc(us));
+  const r = p && S.route.get(p.cs);
+  src('sel').setData(fc(r?.a ? [{ type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: greatCircle(r.a.lat, r.a.lon, r.b.lat, r.b.lon) } }] : []));
+}
+let axesAt = 0;
+function buildAxes(force) { const T = S.mode === 'sim' ? S.sim.t : Date.now(); if (!force && T - axesAt < (S.mode === 'sim' ? 600e3 : 60e3)) return; axesAt = T; const keep = S.axes[S.axisSel]?.f; S.axes = axes([...S.planes.values()].filter(p => p.alt >= 20000), S.routes, T); const i = S.axes.findIndex(g => g.f === keep); S.axisSel = keep && i >= 0 ? i : null; }
+function drawLayers() {
+  if (!src('diff')) return;
+  const now = S.runs.at(-1)?.[0], g = L.diff && now ? gridDiff(S.grid, now) : { cells: [] }; S.diffDays = g.days;
+  src('diff').setData(fc(g.cells.map(c => ({ type: 'Feature', geometry: box(c.la, c.lo, 1), properties: { c: c.d < 0 ? COL.less : COL.more, v: Math.min(1, Math.abs(c.d) / 2) } }))));
+  const jam = {}; if (L.gps) for (const [k, [b, n]] of Object.entries(measure(S.planes.values(), []).jam)) { const [a, o] = k.split(',').map(x => Math.floor(x / 2) * 2), r = (jam[a + ',' + o] ??= [0, 0]); r[0] += b; r[1] += n; }
+  src('gps').setData(fc(Object.entries(jam).filter(([, [b]]) => b >= 2).map(([k, [b, n]]) => { const [a, o] = k.split(',').map(Number); return { type: 'Feature', geometry: box(a, o, 2), properties: { c: COL.jam, v: b / n } }; })));
+  S.zoneFC.features.forEach(f => {
+    const z = S.air.zones.find(x => x.id === f.properties.id), kinds = z?.reasons.map(r => r.kind) || [];
+    map.setFeatureState({ source: 'zones', id: f.id }, { k: !L.zones ? 'none' : ['drop', 'surge', 'jam'].find(k => kinds.includes(k)) || 'none' });
+  });
+  map.setLayoutProperty('risk', 'visibility', L.risk ? 'visible' : 'none');
+  if (L.risk) S.world.features.forEach(f => map.setFeatureState({ source: 'world', id: f.id }, { l: riskOf(f.properties.iso)?.level || 0 }));
+  const ln = c => `<i class="ln" style="background:${c}"></i>`, sq = c => `<i style="background:${c}"></i>`, dot = (c, e) => `<i style="background:${c};border-radius:50%${e ? `;box-shadow:0 0 0 2px ${e}` : ''}"></i>`;
+  $('#legend').innerHTML = `<div>${ln(COL.normal)}נתיב רגיל <i class="ln chg"></i>שינוי מהנתיב (מקווקו)</div><div>${dot(COL.mil)}צבאי ${dot(COL.isr)}ישראלי ${dot(COL.isr, COL.mil)}צבאי ישראלי ${dot(COL.other)}אחר</div>`
+    + (S.mode === 'sim' ? `<div>${dot('#ffffff59')}באזור בלי מקלטים</div>` : !S.axes.length && L.axes ? '<div>הנתיבים הירוקים יופיעו אחרי 3 טיסות קודמות באותו מספר</div>' : '')
+    + (L.diff ? g.cells.length || g.days >= 3 ? `<div>${sq(COL.more)}יותר תנועה מהרגיל ${sq(COL.less)}פחות</div>` : `<div>צפיפות: נלמדו ${g.days || 0} מתוך 3 ימים</div>` : '')
+    + (L.risk ? '<div><i style="background:#4f8f8a"></i>שגרה <i style="background:#d9b860"></i>זהירות <i style="background:#e08a4a"></i>לשקול מחדש <i style="background:#d6455f"></i>לא לנסוע</div>' : '')
+    + (L.gps ? `<div>${sq(COL.jam)}שיעור מטוסים עם דיוק GPS ירוד</div>` : '');
+}
+
+/* ================= רשימות ================= */
+function renderPlanes() {
+  const pre = [...S.planes.values()].filter(p => passes(p, true)), n = {}; for (const p of pre) n[p.kind] = (n[p.kind] || 0) + 1;
+  shown = pre.filter(p => F.kinds.has(p.kind));
+  if (S.sel && S.planes.has(S.sel) && !shown.some(p => p.hex === S.sel)) shown.push(S.planes.get(S.sel));
+  for (const b of $$('#kinds button')) { b.querySelector('span').textContent = n[b.dataset.k] || 0; b.setAttribute('aria-pressed', F.kinds.has(b.dataset.k)); }
+  const by = $('#sort').value, key = p => p.cs || p.reg || p.hex;
+  const list = [...shown].sort((a, b) => by === 'alt' ? (b.alt ?? -1) - (a.alt ?? -1) : by === 'gs' ? (b.gs ?? 0) - (a.gs ?? 0) : by === 'cs' ? key(a).localeCompare(key(b)) : maxLevel(b.hex) - maxLevel(a.hex) || key(a).localeCompare(key(b)));
+  // סדר יציב: רענון נתונים לא מקפיץ שורות. מיון מלא רק כשהמשתמש משנה סינון, חיפוש או מיון
+  const sig = [by, F.q, [...F.kinds].join(), ...['#alt0', '#alt1', '#spd0', '#country'].map(x => $(x).value), $('#only-alert').checked, $('#hide-ground').checked, S.mode].join('|');
+  if (sig === order.sig) { const at = new Map(order.ids.map((h, i) => [h, i])), top = p => by === 'alert' && maxLevel(p.hex) >= 2, rank = new Map(list.map((p, i) => [p.hex, (top(p) ? 0 : 1e6) + (at.get(p.hex) ?? 5e5 + i)])); list.sort((a, b) => rank.get(a.hex) - rank.get(b.hex)); }
+  order = { sig, ids: list.map(p => p.hex) };
+  $('#count').textContent = list.length > 120 ? `${nf(list.length)} מטוסים, מוצגים 120` : list.length === 1 ? 'מטוס אחד' : `${list.length} מטוסים`;
+  const ae = document.activeElement?.dataset?.hex;
+  morph($('#list'), list.slice(0, 120).map(p => {
+    const e = (S.flags.get(p.hex) || []).toSorted((a, b) => b.level - a.level)[0];
+    return `<li data-k="${esc(p.hex)}"><button type="button" data-hex="${esc(p.hex)}" class="${p.hex === S.sel ? 'on' : ''}"><span class="cs">${esc(key(p))}</span><span class="num">${p.ground ? 'קרקע' : p.alt === null ? '' : nf(p.alt * M) + ' m'}</span><small>${esc([p.type, KINDS[p.kind], p.country].filter(Boolean).join(', '))}</small><span class="num">${p.gs === null ? '' : nf(p.gs * KMH) + ' km/h'}</span>${e ? `<em class="l${e.level}">${esc(e.text)}</em>` : ''}</button></li>`;
+  }).join('') || `<li class="empty">${S.planes.size ? 'אין מטוסים שמתאימים לסינון. אפשר לאפס אותו או לחפש בכל העולם.' : S.mode === 'live' ? S.liveErr ? 'מקור הנתונים לא עונה כרגע. ננסה שוב אוטומטית.' : S.lastLive ? 'לא התקבלו מטוסים באזור המוצג.' : 'טוען מטוסים' : !S.err ? 'טוען מטוסים' : 'אין עדיין נתונים להצגה. האוסף ב-GitHub צריך לרוץ פעם אחת.</li><li><button type="button" class="act" data-sim>הפעלת הדמיה</button>'}</li>`);
+  if (ae) $(`#list [data-hex="${CSS.escape(ae)}"]`)?.focus({ preventScroll: true });
+  const cs = [...new Set([...S.planes.values()].map(p => p.country).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'he')), sel = $('#country'), cur = sel.value;
+  if (cur && !cs.includes(cur)) cs.push(cur);
+  if (sel.dataset.k !== cs.join()) { sel.dataset.k = cs.join(); sel.innerHTML = '<option value="">הכול</option>' + cs.map(c => `<option>${esc(c)}</option>`).join(''); sel.value = cur; }
+  const active = [val('#alt0') !== null, val('#alt1') !== null, val('#spd0') !== null, !!cur, $('#only-alert').checked].filter(Boolean).length;
+  $('#more-n').textContent = active ? `(${active} פעילים)` : '';
+  drawPlanes(); drawLines();
+}
+const open = new Set();
+function spark(z) {
+  const i = z.series === 'gate' ? r => (r[1][z.id]?.[3] || 0) + (r[1][z.id]?.[4] || 0) : r => r[1][z.id]?.[1] || 0;
+  const end = S.air.now, pts = S.runs.filter(r => end - r[0] <= 24 * 3600e3).map(r => [r[0], i(r)]); if (pts.length < 2) return '<svg></svg>';
+  const base = z[z.series].value, t0 = pts[0][0], mx = Math.max(4, base || 0, ...pts.map(p => p[1])) * 1.1, x = t => ((t - t0) / (end - t0) * 108 + 1).toFixed(1), y = v => (33 - v / mx * 31).toFixed(1);
+  const c = z.reasons.some(r => r.kind === 'drop') ? COL.changed : z.reasons.some(r => r.kind === 'surge') ? COL.more : '#9db0b2';
+  return `<svg viewBox="0 0 110 34" aria-hidden="true">${base !== null && z.days >= 3 ? `<line x1="0" x2="110" y1="${y(base)}" y2="${y(base)}" stroke="#5a7a83" stroke-dasharray="3 3"/>` : ''}<polyline fill="none" stroke="${c}" stroke-width="1.6" points="${pts.map(p => x(p[0]) + ',' + y(p[1])).join(' ')}"/></svg>`;
+}
+function renderAir() {
+  const A = S.air, n = A.zones.filter(z => z.level >= 2).length, b = $('#air-badge'); b.hidden = !n; b.textContent = n;
+  const head = [];
+  if (S.zoneErr) head.push('<p>ניתוח המדינות לא זמין כרגע.</p>');
+  else if (!S.runs.length) head.push('<p>עדיין אין היסטוריה לניתוח. האוסף ב-GitHub מתחיל למלא אותה מהריצה הראשונה.</p>');
+  else {
+    if (A.coverage === 'outage') head.push('<p>נפילה בכל האזורים יחד. סביר שזו תקלה בקליטת הנתונים ולא סגירת מרחב, ולכן ההתראות מושהות.</p>');
+    if (A.shift) head.push(`<p class="shift">התנועה עוברת מ<b>${A.shift.from.map(esc).join(', ')}</b> אל <i>${A.shift.to.map(esc).join(', ')}</i></p>`);
+    else if (!n && A.coverage === 'ok' && !A.zones[0]?.learning) head.push('<p>לא זוהה שינוי חריג.</p>');
+    if (S.cmp.checked) head.push(`<p>${S.cmp.checked} טיסות הושוו לנתיב הרגיל שלהן, ${S.cmp.dev.size ? `<b class="bad">${S.cmp.dev.size} סוטות</b>` : 'אף אחת לא סוטה'}.</p>`);
+    if (A.zones[0]?.learning) head.push(`<p>לומד את התנועה הרגילה: ${A.zones[0].days} מתוך 3 ימים. עד אז מזוהות רק נפילות חדות.</p>`);
+  }
+  morph($('#air-head'), head.join(''));
+  morph($('#zones'), A.zones.map(z => {
+    const main = z[z.series], what = z.series === 'gate' ? 'בגבולות' : 'טיסות חולפות';
+    const st = z.reasons[0]?.text || (z.blind && !main.now && !(main.value > 0) ? 'אין קליטה באזור' : `${main.now.toFixed(0)} ${what}${z.days >= 3 ? `, רגיל ${main.value.toFixed(0)}` : ''}`);
+    return `<li data-k="${z.id}" class="l${z.level}"><button type="button" class="z" data-z="${z.id}" aria-expanded="${open.has(z.id)}"><h3>${esc(z.he)}</h3>${spark(z)}<span class="st">${esc(st)}</span></button>${open.has(z.id) ? `<ul>${z.reasons.slice(1).map(r => `<li>${esc(r.text)}</li>`).join('')}<li>טיסות חולפות כרגע: ${z.hi.now.toFixed(0)}</li><li>נכנסות או יוצאות בגבולות: ${z.gate.now.toFixed(0)}</li><li>צבאיות גלויות: ${z.mil.now.toFixed(0)}</li>${z.blind ? '<li>כמעט אין כאן מקלטים, ולכן המעקב נעשה לפי התנועה בגבולות.</li>' : ''}</ul>` : ''}</li>`;
+  }).join(''));
+}
+/* ================= סיכון לפי מדינה ================= */
+const riskOf = iso => { const c = S.risk?.countries[iso]; return c ? countryRisk(iso, c, S.mode === 'sim' ? null : S.air.zones.find(z => S.zones.find(q => q.id === z.id)?.iso === iso), S.risk.changes, Date.now()) : null; };
+const openC = new Set(); let rq = '', rl = 0;
+function openCountry(iso) { show($('#tab-risk')); openC.clear(); openC.add(iso); rq = heOf(iso); $('#rq').value = rq; rl = 0; renderRisk(); }
+function renderRisk() {
+  const R = S.risk, el = $('#risk'); if (!R || !Object.keys(R.countries).length) { morph(el, '<li class="empty">אזהרות המסע ייטענו אחרי הריצה הראשונה של האוסף.</li>'); $('#risk-head').textContent = ''; return; }
+  const all = Object.keys(R.countries).map(iso => ({ ...riskOf(iso), iso, c: R.countries[iso] })).filter(x => x.level);
+  const q = rq.trim().toLowerCase(), list = all.filter(x => (!rl || x.level === rl) && (!q || `${x.c.he} ${x.iso}`.toLowerCase().includes(q))).sort((a, b) => b.trend - a.trend || b.level - a.level || a.c.he.localeCompare(b.c.he, 'he'));
+  for (const b of $$('#rlv button')) { const l = +b.dataset.l; b.setAttribute('aria-pressed', rl === l); b.querySelector('span').textContent = all.filter(x => x.level === l).length; }
+  const up = all.filter(x => x.trend > 0).length;
+  $('#risk-head').textContent = `${up ? `${up === 1 ? 'מדינה אחת במגמת החמרה' : `${up} מדינות במגמת החמרה`}. ` : ''}עודכן ${ago(Date.now() - R.t)}.`;
+  morph(el, list.slice(0, 80).map(x => `<li data-k="${x.iso}" class="r${x.level}"><button type="button" class="z" data-iso="${x.iso}" aria-expanded="${openC.has(x.iso)}"><h3>${esc(x.c.he)}</h3><span class="lv">${LEVELS[x.level]}</span>${x.trend ? `<span class="tr ${x.trend > 0 ? 'up' : ''}">${x.live ? 'שינוי חריג באוויר עכשיו' : x.trend > 0 ? 'האזהרה הוחמרה לאחרונה' : 'האזהרה הוקלה לאחרונה'}</span>` : ''}</button>${openC.has(x.iso) ? `<ul>${x.why.map(w => `<li>${esc(w)}</li>`).join('')}</ul><p class="src">${x.c.us?.[2] ? `<a href="${esc(x.c.us[2])}" target="_blank" rel="noopener">ארה"ב</a>` : ''}${x.c.uk ? `<a href="https://www.gov.uk/foreign-travel-advice/${esc(x.c.uk[1])}" target="_blank" rel="noopener">בריטניה</a>` : ''}<a href="https://www.gov.il/he/departments/dynamiccollectors/travel-warnings-nsc" target="_blank" rel="noopener">אזהרות המל"ל</a></p>` : ''}</li>`).join('') || '<li class="empty">לא נמצאה מדינה בשם הזה.</li>');
+}
+function renderLog() {
+  const ev = [...S.events].sort((a, b) => b.t - a.t).slice(0, 120);
+  morph($('#log'), ev.map((e, i) => `<li><button type="button" data-i="${i}"><time>${hhmm(e.t)}</time><b>${esc(e.cs)}</b><p>${esc(e.text)}${Date.now() - e.t > 86400e3 && S.mode !== 'sim' ? ', ' + new Date(e.t).toLocaleDateString('he-IL') : ''}</p></button></li>`).join('') || '<li class="empty">כאן יופיעו מטוסים שהסתובבו, קודי חירום ואזורים שהתרוקנו.</li>');
+  S.logView = ev;
+}
+function status() {
+  notice();
+  const el = $('#status'), set = (s, t) => { el.dataset.s = s; el.querySelector('span').textContent = t; };
+  if (S.mode === 'sim') return set('sim', 'הדמיה');
+  if (S.mode === 'live') return S.liveErr ? set('err', S.liveErr) : set('live', S.lastLive ? `חי, ${hhmm(S.lastLive)}${S.partial ? ', חלק מהאזור' : ''}` : 'מתחבר');
+  if (S.snapT) return set('snap', `נאסף ${ago(Date.now() - S.snapT)}`);
+  set('err', S.err || 'טוען נתונים');
+}
+
+/* ================= כרטיס מטוס ================= */
+const selected = () => S.planes.get(S.sel);
+function select(hex, fly) {
+  if (hex !== S.sel) S.follow = false; if (hex) S.axisSel = null; S.sel = hex; const p = selected();
+  if (p && fly) map.easeTo({ center: [p.lon, p.lat], zoom: Math.max(map.getZoom(), 6), padding: innerWidth <= 800 ? { bottom: innerHeight * .4 } : {} });
+  renderPlanes(); card(); if (p) loadRoute(p); nav(!!hex); if (p) say(`נבחר ${p.cs || p.reg || p.hex}`);
+}
+async function loadRoute(p) {
+  if (S.mode === 'sim' || !/^[A-Z]{2,3}\d/i.test(p.cs) || p.kind === 'mil' || S.route.has(p.cs)) return;
+  S.route.set(p.cs, { loading: true }); let r = {};
+  try {
+    const j = await (await fetch('https://api.adsbdb.com/v0/callsign/' + encodeURIComponent(p.cs))).json(), f = j.response?.flightroute;
+    if (f?.origin && f.destination) { const m = a => ({ code: a.iata_code || a.icao_code, city: a.municipality, lat: a.latitude, lon: a.longitude }); r = { a: m(f.origin), b: m(f.destination)}; }
+  } catch { r = { fail: true }; }
+  S.route.set(p.cs, r); card(); drawLines();
+}
+function routeInfo(p) {
+  const r = S.route.get(p.cs); if (S.mode === 'sim') return '';
+  if (!r) return ''; if (r.loading) return '<div class="route">מחפש מוצא ויעד</div>';
+  if (!r.a) return `<div class="route">${r.fail ? 'שירות הנתיבים לא זמין כרגע.' : 'המוצא והיעד לא ידועים לטיסה הזו.'}</div>`;
+  const D = dist(r.a.lat, r.a.lon, r.b.lat, r.b.lon), done = dist(r.a.lat, r.a.lon, p.lat, p.lon), left = dist(p.lat, p.lon, r.b.lat, r.b.lon), x = crossTrack([p.lat, p.lon], [r.a.lat, r.a.lon], [r.b.lat, r.b.lon]), extra = done + left - D;
+  const off = extra > D * .6 && extra > 300 ? 'המיקום לא מתאים לנתיב הרשום, ייתכן שהמידע על הטיסה ישן.' : x > 120 && extra > D * .06 ? `סוטה ${nf(x * 1.852)} ק"מ מהקו הישר. מוסיף לפחות ${nf(extra * 1.852)} ק"מ.` : 'קרוב לקו הישר בין המוצא ליעד.';
+  return `<div class="route"><b dir="ltr">${esc(r.a.code)} → ${esc(r.b.code)}</b><div>מ${esc(r.a.city)} אל ${esc(r.b.city)}</div><p>${off}</p></div>`;
+}
+function setFollow(on) { if (S.follow === on) return; S.follow = on; if (on && map.getZoom() < 6) map.setZoom(6); if (!on) map.setPadding({ top: 0, bottom: 0, left: 0, right: 0 }); card(); if (on) drawPlanes(); }
+function pickAxis(i) {
+  S.axisSel = i; if (i !== null) S.sel = null; const g = S.axes[i], el = $('#card'); drawPlanes(); drawLines(); if (!g) { if (!S.sel) el.hidden = true; return; }
+  const on = g.hex.map(h => S.planes.get(h)).filter(Boolean), off = on.filter(p => S.cmp.dev.has(p.hex));
+  morph(el, `<header><h2 class="he">ציר רגיל</h2><button class="card-x" type="button" aria-label="סגירה">✕</button></header><p class="sub">${on.length === 1 ? 'טיסה אחת באוויר משתמשת' : `${on.length} טיסות באוויר משתמשות`} בציר הזה בדרך כלל. ${off.length ? `<b class="bad">${off.length === 1 ? 'אחת סוטה' : `${off.length} סוטות`} ממנו עכשיו.</b>` : 'כולן בנתיב.'}</p><ul class="mem">${[...off, ...on.filter(p => !off.includes(p))].slice(0, 40).map(p => `<li><button type="button" class="act" data-hex="${esc(p.hex)}">${esc(p.cs)}${off.includes(p) ? `<span class="bad"> ${S.cmp.dev.get(p.hex).km} ק"מ</span>` : ''}</button></li>`).join('')}</ul>`);
+  el.hidden = false; el.querySelector('.card-x').onclick = () => pickAxis(null); el.querySelector('.mem').onclick = e => { const h = e.target.closest('button')?.dataset.hex; if (h) select(h, true); };
+}
+const zoneIso = id => S.zones.find(z => z.id === id)?.iso, zoneHe = id => S.zones.find(z => z.id === id)?.he || id;
+function whyHtml(p) {
+  const T = S.mode === 'sim' ? S.sim.t : Date.now(), x = explain(p, { dev: S.cmp.dev.get(p.hex), trail: S.trails[p.hex], routes: S.routes, zones: S.air.zones, cmp: S.cmp, risk: S.mode === 'sim' ? null : S.risk, isoOf: zoneIso, heOf: zoneHe, sigmets: S.mode === 'sim' ? [] : S.sigmets, flags: S.flags.get(p.hex), now: T });
+  if (x.state === 'normal') return `<p class="ok">בנתיב הרגיל, לפי ${x.n} טיסות קודמות.</p>`;
+  if (x.state === 'unknown') return p.kind === 'airliner' || p.kind === 'cargo' ? `<p class="hint">אין עדיין נתיב להשוואה (${x.n} מתוך 3 טיסות קודמות).</p>` : '';
+  return `<section class="diff"><h3>מה שונה</h3><ul>${x.what.map(w => `<li>${esc(w)}</li>`).join('')}</ul><h3>${x.why.length ? 'למה, כנראה' : 'למה'}</h3>${x.why.length ? `<ul>${x.why.slice(0, 5).map(w => `<li>${esc(w.text)}${w.url ? ` <a href="${w.url}" target="_blank" rel="noopener">מקור</a>` : ''}</li>`).join('')}</ul>` : '<p>לא נמצאה סיבה במקורות שהמערכת בודקת. ייתכנו רוחות, עומס, או הודעת NOTAM שאינה זמינה לנו.</p>'}</section>`;
+}
+const tgLink = (kind, v) => `https://t.me/${encodeURIComponent(S.bot)}?start=${kind}_${encodeURIComponent(v)}`;
+function tgHtml(p) {
+  if (S.mode === 'sim') return '';
+  if (!S.bot) return '<button type="button" class="act" data-tg>הודעה בטלגרם</button>';
+  return `<div class="tg"><span>הודעה בטלגרם על המראה ונחיתה:</span>${/\d/.test(p.cs) ? `<a class="act" href="${tgLink('cs', p.cs)}" target="_blank" rel="noopener">טיסה ${esc(p.cs)}</a>` : ''}<a class="act" href="${tgLink('hex', p.hex)}" target="_blank" rel="noopener">מטוס ${esc(p.reg || p.hex)}</a></div>`;
+}
+const KMH = 1.852, M = .3048;
+/* תמונת המטוס מ-planespotters.net, עם קרדיט לצלם וקישור כנדרש. האלמנט נשמר כדי שלא יהבהב בכל עדכון */
+const photos = new Map();
+function photo(p) {
+  if (S.mode === 'sim' || !/^[0-9a-f]{6}$/.test(p.hex)) return null; if (photos.has(p.hex)) return photos.get(p.hex);
+  const el = document.createElement('figure'); el.innerHTML = '<div class="ph">טוען תמונה</div>'; photos.set(p.hex, el);
+  (async () => {
+    const none = t => (el.innerHTML = `<div class="ph small">${t}</div>`);
+    try {
+      const get = async u => { const r = await fetch(u); if (!r.ok) throw 0; return r.json(); }, direct = 'https://api.planespotters.net/pub/photos/hex/' + p.hex;
+      const j = await get(proxyUrl() ? proxyUrl() + '/photo/' + p.hex : direct), f = j.photos?.[0]; if (!f) return none('אין תמונה של המטוס הזה');
+      const src = f.thumbnail_large?.src || f.thumbnail?.src; if (!/^https:\/\//.test(src) || !/^https:\/\/www\.planespotters\.net\//.test(f.link)) return none('אין תמונה של המטוס הזה');
+      el.innerHTML = `<a href="${esc(f.link)}" target="_blank" rel="noopener"><img src="${esc(src)}" alt="תמונה של ${esc(p.reg || p.hex)}"></a><figcaption>צילום: <bdi>${esc(f.photographer)}</bdi>, planespotters.net</figcaption>`;
+      el.querySelector('img').onerror = () => none('התמונה לא נטענה');
+    } catch { none('התמונה לא זמינה כרגע'); setTimeout(() => photos.delete(p.hex), 120e3); }
+  })();
+  return el;
+}
+function card() {
+  const el = $('#card'), p = selected(); if (!p) { if (S.axisSel === null) el.hidden = true; S.sel = null; S.follow = false; return; }
+  const ev = (S.flags.get(p.hex) || []).filter(e => e.kind !== 'offroute'), vr = p.vr === null || Math.abs(p.vr) < 200 ? 'שיוט' : `${p.vr > 0 ? 'נסיקה' : 'הנמכה'} ${nf(Math.abs(p.vr) * M)} מ׳ לדקה`;
+  const foc = document.activeElement?.id, top = el.scrollTop;
+  morph(el, `<header><h2>${esc(p.cs || p.reg || p.hex)}</h2><button class="card-x" type="button" aria-label="סגירה">✕</button></header>
+  <p class="sub">${esc([p.desc || p.type, KINDS[p.kind], p.country].filter(Boolean).join(', '))}</p>
+  <div id="photo" data-keep></div><div class="acts"><button type="button" class="act ${S.follow ? 'on' : ''}" id="follow" aria-pressed="${S.follow}">${S.follow ? 'עוקב, לחיצה לעצירה' : 'מעקב במפה'}</button>${tgHtml(p)}</div>
+  ${ev.map(e => `<p class="why l${e.level}">${esc(e.text)}</p>`).join('')}${whyHtml(p)}${routeInfo(p)}
+  <dl><div><dt>גובה</dt><dd>${p.ground ? 'על הקרקע' : p.alt === null ? 'לא ידוע' : `${nf(p.alt * M)} מ׳<small>${nf(p.alt)} רגל</small>`}</dd></div><div><dt>מהירות</dt><dd>${p.gs === null ? 'לא ידוע' : `${nf(p.gs * KMH)} קמ"ש<small>${nf(p.gs)} קשר</small>`}</dd></div><div><dt>מצב אנכי</dt><dd>${p.ground ? 'על הקרקע' : vr}</dd></div><div><dt>כיוון</dt><dd>${p.trk === null ? 'לא ידוע' : nf(p.trk) + '°'}</dd></div><div><dt>רישום</dt><dd>${esc(p.reg || 'לא ידוע')}</dd></div><div><dt>קוד משיב</dt><dd>${esc(p.sq || 'לא ידוע')}<em>הזיהוי מול הפיקוח</em></dd></div><div><dt>נראה לאחרונה</dt><dd>${S.mode === 'sim' ? 'הדמיה' : hhmm(p.t)}</dd></div></dl>
+  ${S.mode === 'sim' ? '' : `<a href="https://globe.adsb.fi/?icao=${encodeURIComponent(p.hex)}" target="_blank" rel="noopener">מסלול מלא ב-adsb.fi</a>`}`);
+  const ph = photo(p); if (ph) { if ($('#photo').firstChild !== ph) $('#photo').replaceChildren(ph); } else $('#photo').replaceChildren();
+  el.hidden = false; el.scrollTop = top; if (foc === 'follow') $('#follow').focus({ preventScroll: true });
+  el.querySelector('.card-x').onclick = () => select(null); $('#follow').onclick = () => setFollow(!S.follow); const b = el.querySelector('[data-tg]'); if (b) b.onclick = () => openSettings('tg');
+}
+async function loadBot() { const u = proxyUrl(); if (!u) return (S.bot = null); try { S.bot = (await (await fetch(u + '/telegram/info')).json()).bot || null; } catch { S.bot = null; } if (S.sel) card(); }
+
+/* ================= מקורות ================= */
+function put(p) {
+  S.planes.set(p.hex, p);
+  const t = (S.trails[p.hex] ??= []), l = t.at(-1); if (!l || p.t - l[0] >= 9000) t.push([p.t, p.lat, p.lon, p.alt, p.trk]); if (t.length > 500) t.shift();
+}
+function flag(p) {
+  const e = inspect(p, S.trails[p.hex]), d = S.cmp.dev.get(p.hex); if (d) e.push({ kind: 'offroute', level: 2, text: devText(d) }); if (e.length) S.flags.set(p.hex, e); else S.flags.delete(p.hex);
+  const T = S.mode === 'sim' ? S.sim.t : Date.now();
+  for (const x of e) if (x.level >= 2) { const key = p.hex + x.kind; if (!S.events.some(q => q.key === key && T - q.t < 3 * 3600e3)) S.events.push({ t: T, key, ...x, hex: p.hex, cs: p.cs || p.reg || p.hex, lat: p.lat, lon: p.lon }); }
+}
+async function getJson(f) { const r = await fetch(dataBase() + f, { cache: 'no-cache' }); if (!r.ok) throw new Error(r.status); return r.json(); }
+async function loadSnapshot() {
+  try {
+    const live = await getJson('live.json');
+    const [h, g, e, k, ro, wx] = await Promise.all(['history.json', 'grid.json', 'events.json', 'risk.json', 'routes.json', 'sigmets.json'].map(f => getJson(f).catch(() => null)));
+    if (S.mode === 'sim') return;
+    S.snapT = live.t; S.risk = k || S.risk; S.routes = ro || S.routes; S.sigmets = wx?.items || []; axesAt = 0; S.runs = h?.runs || []; S.grid = g; S.err = '';
+    const own = S.events.filter(x => !x.key?.startsWith('z') && !e?.events.some(y => y.key === x.key)); S.events = [...(e?.events || []), ...(S.mode === 'live' ? own : [])];
+    for (const x in live.trails) if (!S.trails[x] || S.mode !== 'live') S.trails[x] = live.trails[x];
+    if (S.mode === 'snap') { S.planes = new Map(live.planes.map(r => { const p = unpack(r); return [p.hex, p]; })); S.flags.clear(); compare(); for (const p of S.planes.values()) flag(p); }
+    analyse();
+  } catch { if (!S.snapT) S.err = 'אין עדיין נתונים'; }
+  refresh();
+}
+const compare = () => (S.cmp = compareRoutes(S.planes.values(), S.trails, S.routes, S.zones, S.mode === 'sim' ? S.sim.t : Date.now()), buildAxes(), S.cmp);
+function analyse() {
+  S.air = mergeRoutes(assessZones(S.zones, S.runs), S.cmp);
+  const lv = Object.fromEntries(S.air.zones.map(z => [z.id, z.level]));
+  if (S.prevLevels) for (const z of S.air.zones) if (z.level >= 2 && (S.prevLevels[z.id] || 0) < 2) {
+    if (S.mode === 'sim') S.events.push({ t: S.sim.t, key: 'z' + z.id, kind: 'zone', level: z.level, zone: z.id, cs: z.he, text: z.reasons.map(r => r.text).join('; ') });
+    else if (store.get('sw-notify') && window.Notification?.permission === 'granted') try { new Notification(`שינוי חריג: ${z.he}`, { body: z.reasons.map(r => r.text).join('\n') }); } catch {}
+  }
+  S.prevLevels = lv;
+}
+function refresh() { status(); renderPlanes(); renderAir(); renderRisk(); renderLog(); drawLayers(); if (S.sel) card(); }
+
+function circles() {
+  const b = map.getBounds(), c = map.getCenter(), s = Math.max(-80, b.getSouth()), n = Math.min(80, b.getNorth()), w = b.getWest(), e = b.getEast();
+  const r = dist(c.lat, c.lng, n, e); if (r <= 250) return { list: [[c.lat, c.lng, Math.max(20, Math.ceil(r))]], all: true };
+  const out = [], rows = Math.max(1, Math.ceil((n - s) * 60 / 350));
+  for (let i = 0; i < rows; i++) { const la = s + (n - s) * (i + .5) / rows, wid = (e - w) * 60 * Math.cos(la * Math.PI / 180), cols = Math.max(1, Math.ceil(wid / 350)); for (let j = 0; j < cols; j++) out.push([la, w + (e - w) * (j + .5) / cols, 250]); }
+  out.sort((x, y) => dist(c.lat, c.lng, x[0], x[1]) - dist(c.lat, c.lng, y[0], y[1])); return { list: out.slice(0, 14), all: out.length <= 14 };
+}
+const wrap = x => ((x + 540) % 360) - 180, sleep = ms => new Promise(r => setTimeout(r, ms));
+function prune() {
+  const now = Date.now(); for (const h in S.trails) { const l = S.trails[h].at(-1); if (!S.planes.has(h) && (!l || now - l[0] > 40 * 60e3)) delete S.trails[h]; }
+  if (S.events.length > 500) S.events = S.events.sort((a, b) => a.t - b.t).slice(-400);
+  for (const m of [S.route, photos]) while (m.size > 120) m.delete(m.keys().next().value);
+}
+setInterval(() => { if (S.mode === 'live') prune(); }, 60e3);
+let gen = 0;
+let gate = Promise.resolve();
+async function api(path) { const turn = gate; let free; gate = new Promise(r => (free = r)); await turn; setTimeout(free, 1150); const r = await fetch(proxyUrl() + path); if (!r.ok) throw Object.assign(new Error(r.status), { status: r.status }); return (await r.json()).ac || []; }
+async function liveLoop() {
+  const my = ++gen; let fails = 0;
+  while (my === gen && S.mode === 'live') {
+    if (document.hidden) { await sleep(1500); continue; }
+    const { list, all } = circles(), key = map.getCenter().toString() + map.getZoom(); S.partial = !all;
+    for (const [la, lo, r] of list) {
+      if (my !== gen || document.hidden) break;
+      try {
+        const now = Date.now(), ac = await api(`/point/${la.toFixed(1)}/${wrap(lo).toFixed(1)}/${r}`); if (my !== gen) return;
+        for (const a of ac) { const p = normalize(a, now); if (p && now - p.t < 60e3) { p.got = now; put(p); flag(p); } }
+        S.lastLive = now; S.liveErr = ''; fails = 0;
+      } catch (e) { if (my !== gen) return; fails++; if (fails > 1) S.liveErr = e.status === 429 ? 'עומס על המקור, ממתין' : 'אין חיבור למקור החי'; await sleep(Math.min(30e3, 2000 * 2 ** fails)); }
+      const sp = selected(); if (sp && Date.now() - (sp.got || 0) > 20e3) try { const now = Date.now(), p = (await api('/hex/' + sp.hex)).map(a => normalize(a, now)).find(Boolean); if (my !== gen) return; if (p) { p.got = now; put(p); flag(p); } } catch {}
+      const cut = Date.now() - 75e3; for (const [h, p] of S.planes) if ((p.got || 0) < cut) { S.planes.delete(h); S.flags.delete(h); }
+      compare(); for (const h of S.cmp.dev.keys()) flag(S.planes.get(h));
+      S.air = mergeRoutes(assessZones(S.zones, S.runs), S.cmp); renderAir();
+      status(); renderPlanes(); renderLog(); if (S.sel) card(); if (L.gps) drawLayers();
+      await sleep(list.length === 1 ? 5000 : 1300);
+      if (key !== map.getCenter().toString() + map.getZoom()) break;
+    }
+  }
+}
+async function milLoop() {
+  const my = gen;
+  while (my === gen && S.mode === 'live') {
+    if (!document.hidden) try { const now = Date.now(), ac = await api('/mil'); if (my !== gen) return; for (const a of ac) { const p = normalize(a, now); if (p && now - p.t < 120e3) { p.got = now; put(p); flag(p); } } renderPlanes(); } catch {}
+    await sleep(30e3);
+  }
+}
+async function worldSearch() {
+  const q = $('#q').value.trim().replace(/\s/g, ''), btn = $('#world'); if (!q) return $('#q').focus();
+  const here = shown.filter(p => F.kinds.has(p.kind) && passes(p)); if (here.length === 1) return select(here[0].hex, true);
+  if (!proxyUrl() || S.mode === 'sim') { $('#count').textContent = S.mode === 'sim' ? 'חיפוש עולמי לא זמין בהדמיה' : 'חיפוש עולמי דורש מתווך לנתונים חיים'; return; }
+  btn.disabled = true; let hit = null, bad = false;
+  for (const p of [...(/\d/.test(q) && !q.includes('-') ? variants(q).slice(0, 4).map(v => `/callsign/${v}`) : []), /^[A-Za-z0-9-]{2,10}$/.test(q) && `/reg/${q.toUpperCase()}`, /^[0-9a-fA-F]{6}$/.test(q) && `/hex/${q.toLowerCase()}`].filter(Boolean)) {
+    for (let i = 0; i < 3 && !hit; i++) try { hit = (await api(p)).map(a => normalize(a)).find(Boolean); bad = false; break; } catch { bad = true; await sleep(1500); }
+    if (hit) break;
+  }
+  btn.disabled = false;
+  if (!hit) { $('#count').textContent = bad ? 'החיפוש נכשל, כדאי לנסות שוב' : 'לא נמצא מטוס באוויר עם הפרטים האלה'; const v = !bad && /\d/.test(q) && !q.includes('-') && variants(q)[0]; if (v && S.bot) { const a = document.createElement('a'); a.href = tgLink('cs', v); a.target = '_blank'; a.rel = 'noopener'; a.textContent = ` הודעה בטלגרם כש-${v} תמריא`; $('#count').append(a); } return; }
+  hit.got = Date.now(); put(hit); flag(hit); select(hit.hex, true);
+}
+
+/* ================= מצבים ================= */
+let simTimer = 0;
+function start() {
+  S.follow = false; S.axes = []; S.axisSel = null; axesAt = 0;
+  clearInterval(simTimer); S.sim = null; $('#sim').hidden = true; gen++;
+  Object.assign(S, { planes: new Map(), trails: {}, events: [], runs: [], grid: null, routes: {}, cmp: { dev: new Map(), avoid: {}, via: {}, checked: 0 }, prevLevels: null, snapT: 0, air: { zones: [] }, sel: null, liveErr: '', lastLive: 0 }); S.flags.clear();
+  S.mode = proxyUrl() ? 'live' : 'snap'; card(); refresh(); loadSnapshot(); if (S.mode === 'live') { liveLoop(); milLoop(); } loadBot();
+}
+function startSim() {
+  gen++; clearInterval(simTimer); S.follow = false; S.axes = []; S.axisSel = null; axesAt = 0; S.mode = 'sim'; status();
+  setTimeout(() => {
+    const s = (S.sim = new Sim(S.zones)); Object.assign(S, { events: [], prevLevels: null, sel: null, cmp: { dev: new Map(), avoid: {}, via: {}, checked: 0 } }); S.flags.clear(); $('#sim').hidden = false; $('#sim-play').textContent = 'השהיה'; map.jumpTo({ center: [47, 33.5], zoom: innerWidth <= 800 ? 2.8 : 4.3 });
+    let ran = 0;
+    const tick = () => {
+      s.step(1); S.planes = new Map(s.planes.map(p => [p.hex, p])); S.trails = s.trails; S.routes = s.routes; if (Math.round(s.t / 60e3) % 3 === 0) compare(); for (const h of S.flags.keys()) if (!S.planes.has(h)) S.flags.delete(h);
+      for (const p of s.planes) flag(p);
+      if (s.lastRun !== ran) { ran = s.lastRun; S.runs = s.runs; S.grid = s.grid; analyse(); renderAir(); drawLayers(); renderLog(); }
+      const d = Math.round((s.t - s.closedAt) / 60e3); $('#sim-t').textContent = d < 0 ? `שגרה, עוד ${-d} דקות לסגירה` : `${Math.floor(d / 60)}:${String(d % 60).padStart(2, '0')} שעות מאז סגירת המרחב מעל איראן`;
+      renderPlanes(); if (S.sel) card(); if (s.done) { clearInterval(simTimer); $('#sim-play').textContent = 'הסתיים'; }
+    };
+    S.simTick = tick; tick(); simTimer = setInterval(tick, 250); refresh();
+  }, 30);
+}
+
+/* ================= אירועי ממשק ================= */
+$('#kinds').innerHTML = Object.entries(KINDS).map(([k, v]) => `<button type="button" data-k="${k}" aria-pressed="true">${v}<span>0</span></button>`).join('');
+$('#kinds').onclick = e => { const k = e.target.closest('button')?.dataset.k; if (!k) return; const all = Object.keys(KINDS); if (F.kinds.size === all.length) F.kinds = new Set([k]); else { F.kinds.has(k) ? F.kinds.delete(k) : F.kinds.add(k); if (!F.kinds.size) F.kinds = new Set(all); } renderPlanes(); };
+$('#q').oninput = e => { F.q = e.target.value.trim().toLowerCase(); iata = /^[a-z0-9]{2}\s?\d{1,4}$/.test(F.q) ? variants(F.q) : null; renderPlanes(); };
+$('#search').onsubmit = e => { e.preventDefault(); worldSearch(); };
+for (const id of ['#alt0', '#alt1', '#spd0', '#country', '#only-alert', '#hide-ground', '#sort']) $(id).addEventListener('input', renderPlanes);
+$('#reset').onclick = () => { for (const id of ['#alt0', '#alt1', '#spd0', '#country', '#q']) $(id).value = ''; $('#only-alert').checked = false; $('#hide-ground').checked = true; F.q = ''; F.kinds = new Set(Object.keys(KINDS)); renderPlanes(); };
+$('#list').onclick = e => { if (e.target.closest('[data-sim]')) return startSim(); const h = e.target.closest('button')?.dataset.hex; if (h) select(h, true); };
+$('#zones').onclick = e => { const id = e.target.closest('.z')?.dataset.z; if (!id) return; open.has(id) ? open.delete(id) : open.add(id); const z = S.zones.find(x => x.id === id); map.fitBounds(z.bb, { padding: 60, maxZoom: 7 }); renderAir(); };
+$('#log').onclick = e => { const i = e.target.closest('button')?.dataset.i, x = S.logView?.[i]; if (!x) return; if (x.zone) return map.fitBounds(S.zones.find(z => z.id === x.zone).bb, { padding: 60, maxZoom: 7 }); if (S.planes.has(x.hex)) select(x.hex, true); else map.easeTo({ center: [x.lon, x.lat], zoom: 6 }); };
+$('#rq').oninput = e => { rq = e.target.value; renderRisk(); };
+$('#rlv').onclick = e => { const b = e.target.closest('button'); if (b) { rl = rl === +b.dataset.l ? 0 : +b.dataset.l; renderRisk(); } };
+$('#risk').onclick = e => { const i = e.target.closest('.z')?.dataset.iso; if (i) { openC.has(i) ? openC.delete(i) : openC.add(i); renderRisk(); } };
+/* כתובת: #air, #risk, #log לתצוגה, ו-#p=HEX למטוס. חזרה אחורה עובדת */
+const TABS = { planes: 'tab-planes', air: 'tab-air', risk: 'tab-risk', log: 'tab-log' }; let navLock = false;
+const hashNow = () => { const t = tabs.find(b => b.getAttribute('aria-selected') === 'true').id.slice(4); return [t === 'planes' ? '' : t, S.sel ? 'p=' + S.sel : ''].filter(Boolean).join('&'); };
+function nav(push) { if (navLock || S.mode === 'sim') return; const h = hashNow(), cur = location.hash.slice(1); if (h === cur) return; history[push ? 'pushState' : 'replaceState'](null, '', location.pathname + location.search + (h ? '#' + h : '')); }
+async function fromHash() {
+  const ps = location.hash.slice(1).split('&'), t = ps.find(x => TABS[x]) || 'planes', hex = /^p=([0-9a-f~]{6,7})$/.exec(ps.find(x => x.startsWith('p=')) || '')?.[1];
+  navLock = true; show($('#' + TABS[t])); if (!hex) { if (S.sel) select(null); navLock = false; return; }
+  for (let i = 0; i < 24 && !S.planes.has(hex) && !S.lastLive && !S.snapT && !S.err; i++) await sleep(500);
+  if (!S.planes.has(hex) && S.mode === 'live') try { const p = (await api('/hex/' + hex)).map(a => normalize(a)).find(Boolean); if (p) { p.got = Date.now(); put(p); flag(p); } } catch {}
+  if (S.planes.has(hex)) select(hex, true); else { $('#count').textContent = 'המטוס שבקישור לא נקלט כרגע'; say('המטוס שבקישור לא נקלט כרגע'); }
+  navLock = false;
+}
+addEventListener('popstate', fromHash);
+const tabs = $$('.tabs [role=tab]'), show = t => tabs.forEach(b => { const on = b === t; b.setAttribute('aria-selected', on); b.tabIndex = on ? 0 : -1; $('#' + b.getAttribute('aria-controls')).hidden = !on; });
+tabs.forEach((b, i) => { b.onclick = () => { show(b); nav(true); }; b.onkeydown = e => { const d = { ArrowLeft: 1, ArrowRight: -1 }[e.key]; if (d) { const n = tabs[(i + d + tabs.length) % tabs.length]; show(n); n.focus(); } }; });
+$('#layers').onclick = e => { const b = e.target.closest('button'); if (!b) return; const k = b.dataset.l; L[k] = !L[k]; b.setAttribute('aria-pressed', L[k]); drawLayers(); drawPlanes(); drawLines(); };
+$('#grab').onclick = () => { const c = $('#panel').classList; c.contains('up') ? c.replace('up', 'down') : c.contains('down') ? c.remove('down') : c.add('up'); };
+function openSettings(focus) {
+  $('#set-proxy').value = store.get('sw-proxy') || cfg.proxy; $('#set-notify').checked = !!store.get('sw-notify'); $('#set-intro').checked = store.get('sw-intro-off') !== '1';
+  $('#set-state').textContent = S.mode === 'live' ? 'מחובר לנתונים חיים דרך מתווך. ניתוח האזורים מתעדכן מהאוסף כל כ-10 דקות.' : S.mode === 'sim' ? 'מוצגת הדמיה.' : S.snapT ? `מוצגת תמונת מצב מ-${hhmm(S.snapT)}. לעדכון כל כמה שניות צריך מתווך.` : 'האוסף עדיין לא רץ. ב-GitHub: לשונית Actions, ואז collect ו-Run workflow.';
+  $('#set-tg').innerHTML = S.bot ? `מחובר לבוט <a href="https://t.me/${esc(S.bot)}" target="_blank" rel="noopener" dir="ltr">@${esc(S.bot)}</a>. לוחצים על מטוס ובוחרים הודעה, או שולחים לבוט מספר טיסה כמו LY001.` : proxyUrl() ? 'המתווך פועל, אבל לא הוגדר בו בוט. ההוראות ב-README, בסעיף "הודעות בטלגרם".' : 'כדי לקבל הודעות צריך את המתווך ובוט טלגרם אישי. ההקמה חד-פעמית, וההוראות ב-README בסעיף "הודעות בטלגרם".';
+  for (const k in UI) if ($('#ui-' + k)) { $('#ui-' + k).value = UI[k] * 100; $('#ui-' + k + '-o').textContent = Math.round(UI[k] * 100) + '%'; }
+  $('#settings').showModal(); if (focus === 'tg') $('#set-tg').scrollIntoView({ block: 'center' });
+}
+$('#status').onclick = $('#gear').onclick = () => openSettings();
+for (const k of ['country', 'city', 'plane']) $('#ui-' + k).oninput = e => { UI[k] = e.target.value / 100; $('#ui-' + k + '-o').textContent = e.target.value + '%'; store.set('sw-ui', JSON.stringify(UI)); applyUI(); };
+$('#set-intro').onchange = e => store.set('sw-intro-off', e.target.checked ? '' : '1');
+$('#ui-reset').onclick = () => { Object.assign(UI, { country: 1, city: 1, plane: 1 }); store.set('sw-ui', JSON.stringify(UI)); applyUI(); for (const k in UI) { $('#ui-' + k).value = 100; $('#ui-' + k + '-o').textContent = '100%'; } };
+fetch('https://tiles.openfreemap.org/planet').then(r => r.json()).then(j => { const m = /planet\/(\d{4})(\d\d)(\d\d)/.exec(j.tiles?.[0] || ''); if (m) $('#map-ver').textContent = `המפה: OpenStreetMap, גרסה מ-${+m[3]}.${+m[2]}.${m[1]}.`; }).catch(() => {});
+$('#settings').onclose = async () => {
+  const v = $('#settings').returnValue; $('#settings').returnValue = '';
+  if (v === 'sim') return startSim(); if (v !== 'save') return;
+  const u = $('#set-proxy').value.trim(), was = proxyUrl(); if (u && !/^https:\/\//.test(u)) { $('#notice').textContent = 'כתובת המתווך צריכה להתחיל ב-https. ההגדרה לא נשמרה.'; $('#notice').hidden = false; return; } store.set('sw-proxy', u === cfg.proxy ? '' : u);
+  let n = $('#set-notify').checked; if (n && window.Notification) n = (await Notification.requestPermission()) === 'granted'; store.set('sw-notify', n ? '1' : ''); if (proxyUrl() !== was || S.mode === 'sim') start();
+};
+$('#sim-exit').onclick = start; $('#sim-restart').onclick = startSim;
+$('#sim-play').onclick = e => { if (S.sim.done) return; if (simTimer) { clearInterval(simTimer); simTimer = 0; e.target.textContent = 'המשך'; } else { simTimer = setInterval(S.simTick, 250); e.target.textContent = 'השהיה'; } };
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#settings').open) { pickAxis(null); select(null); } });
+
+await ready;
+window.skywatch = { S, map };
+new URLSearchParams(location.search).has('sim') ? startSim() : (start(), location.hash.length > 1 && fromHash());
+window.introReady?.();
+setInterval(() => { if (S.mode === 'live') drawPlanes(); }, 1000);
+setInterval(() => { if (S.mode !== 'sim' && !document.hidden) loadSnapshot(); }, 120e3);
+setInterval(status, 20e3);
