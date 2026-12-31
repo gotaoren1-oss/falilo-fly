@@ -114,3 +114,14 @@ test('מתווך מרוחק חסום (429): מוצגים הנתונים השמו
   await open(page, '/', { seed: true }); await tab(page, 'planes'); await expect(page.locator('#count')).toContainText('80', { timeout: 20000 }); await page.waitForTimeout(20000); expect(calls).toBeLessThan(8); await expect(page.locator('#status')).toContainText('נאסף'); await expect(page.locator('#notice')).toContainText('שנאספו ב-'); await expect(page.locator('#count')).toContainText('80');
   open_ = true; await expect(page.locator('#status')).toContainText('חי', { timeout: 70000 }); await page.fill('#q', 'THY1'); await expect(page.locator('#list')).toContainText('THY1'); expect(bad).toEqual([]);
 });
+test('מצב המערכת: גרסה, שעון, מקורות וגיל נתון', async ({ page }) => {
+  const bad = watch(page); await page.setViewportSize({ width: 390, height: 844 }); await open(page); await loaded(page); await page.locator('#gear').click(); const h = page.locator('#health');
+  await expect(h).toContainText('זהה למאגר'); await expect(h).toContainText('נתון אחרון לפני 4 דקות'); await expect(h).toContainText('60 בקשות היום מתוך 500'); await expect(h.locator('li', { hasText: 'adsb.lol' }).locator('i')).toHaveText('תקלה'); expect(await noOverflow(page)).toEqual([]); await h.scrollIntoViewIfNeeded(); await page.screenshot({ path: `e2e/shots/${test.info().project.name}-health.png` }); expect(bad).toEqual([]);
+});
+test('מצב המערכת: גרסה פרוסה ישנה מזוהה', async ({ page }) => { await open(page, '/', { health: { version: '2.0.0', clock: false } }); await page.locator('#gear').click(); await expect(page.locator('#health')).toContainText('פרוסה גרסה 2.0.0, ובמאגר 3.0.0'); await expect(page.locator('#health')).toContainText('חסר סוד GITHUB_TOKEN'); });
+test('נתונים שמשתנים כל הזמן לא סוגרים את חלונית העדכונים ולא מאפסים בחירה', async ({ page }) => {
+  let alt = 30000; await open(page); await page.route('**/api/point/**', r => r.fulfill({ json: { now: Date.now(), ac: [{ hex: '738065', flight: 'ELY777', t: 'B789', category: 'A5', type: 'adsb_icao', alt_baro: (alt += 100), gs: 450, track: 90, nic: 8, nac_p: 9, lat: 32, lon: 35, seen_pos: 0 }] } }));
+  await tab(page, 'planes'); await page.fill('#q', 'ELY777'); await page.locator('#list button[data-hex="738065"]').click({ timeout: 25000 }); await page.locator('#up summary').click(); await page.locator('#up-g').uncheck(); await page.locator('#up-until').uncheck();
+  const cell = page.locator('#card table tr').first(), was = await cell.innerText(); await expect(cell).not.toHaveText(was, { timeout: 30000 }); await page.waitForTimeout(6000);
+  await expect(page.locator('#up-go')).toBeVisible(); await expect(page.locator('#up-g')).not.toBeChecked(); await expect(page.locator('#up-until')).not.toBeChecked(); await expect(page.locator('#up-c')).toBeChecked();
+});

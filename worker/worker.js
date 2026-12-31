@@ -2,7 +2,11 @@
 // 1. מתווך לנתוני טיסה חיים (מוסיף הרשאת דפדפן).
 // 2. בוט טלגרם שמודיע כשטיסה או מטוס ממריאים ונוחתים. פועל רק אם הוגדרו TELEGRAM_TOKEN ומאגר KV בשם WATCH.
 // גרסה 2: מסלול מלא מאז ההמראה, ועדכונים על מדינות, שיבושי GPS ושינוי נתיב.
+// גרסה 3: שעון שמפעיל את האוסף, מתג מוות, מטמון שמחזיר נתון ישן כשהמקור חסום, ונקודות /version ו-/health.
+// סודות לא חובה: GITHUB_TOKEN (הפעלת האוסף), ADSBLOL_KEY (מכסה יומית כפולה). משתנה לא חובה: DATA_REPO.
 // משתנים: ALLOWED_ORIGIN, TELEGRAM_TOKEN (סוד), TELEGRAM_CHATS (לא חובה). הוראות ב-README.
+export const VERSION = '3.0.0';
+const DEFAULT_REPO = 'gotaoren1-oss/falilo-fly';
 const HEX = '[0-9a-fA-F~]{6,7}', N = '-?\\d{1,3}(?:\\.\\d{1,4})?';
 const ROUTES = [
   [new RegExp(`^/point/(${N})/(${N})/(\\d{1,3})$`), m => [`/v3/lat/${m[1]}/lon/${m[2]}/dist/${Math.min(250, +m[3])}`, `/v2/point/${m[1]}/${m[2]}/${Math.min(250, +m[3])}`]],
@@ -15,28 +19,31 @@ const ROUTES = [
 const UPSTREAM = [['adsb.fi', 'https://opendata.adsb.fi/api'], ['adsb.lol', 'https://api.adsb.lol']];
 
 // מקור שחסם אותנו מקבל מנוחה של חצי דקה, במקום שנמשיך להעמיס עליו
-const rest = {};
-async function flights(path) {
+const rest = {}, seen = {}; // seen: מה כל מקור החזיר לאחרונה, לבדיקת תקלות. נשמר בזיכרון בלבד
+const note = (i, code) => { const n = UPSTREAM[i][0], x = (seen[n] ??= { ok: 0, fail: 0 }); code === 200 ? (x.ok++, x.okAt = Date.now()) : (x.fail++, x.failAt = Date.now(), x.code = code); };
+export const lolHeaders = env => ({ 'User-Agent': 'skywatch-map (personal, non-commercial)', ...(env?.ADSBLOL_KEY && { 'x-api-key': env.ADSBLOL_KEY }) });
+async function flights(path, env) {
   const hit = ROUTES.map(([re, f]) => { const m = path.match(re); return m && f(m); }).find(Boolean);
   if (!hit) return { status: 404 };
   let last = 502, empty = null;
   for (let i = 0; i < UPSTREAM.length; i++) {
     if ((rest[i] || 0) > Date.now()) { last = 429; continue; }
     try {
-      const r = await fetch(UPSTREAM[i][1] + hit[i], { headers: { 'User-Agent': 'skywatch-map (personal, non-commercial)' }, signal: AbortSignal.timeout(12000) });
-      if (!r.ok) { last = r.status; if (r.status === 429 || r.status === 403) { last = 429; rest[i] = Date.now() + 30e3; } continue; }
+      const r = await fetch(UPSTREAM[i][1] + hit[i], { headers: i ? lolHeaders(env) : { 'User-Agent': 'skywatch-map (personal, non-commercial)' }, signal: AbortSignal.timeout(12000) });
+      note(i, r.status);
+      if (!r.ok) { last = r.status; if (r.status === 429 || r.status === 403) { last = 429; rest[i] = Date.now() + (i ? 300e3 : 30e3); } continue; } // ל-adsb.lol מכסה יומית, ולכן מנוחה ארוכה יותר
       const body = await r.text();
       // תשובה ריקה בחיפוש מטוס בודד: בודקים גם במקור השני
       if (i === 0 && !path.startsWith('/point/') && /"ac"\s*:\s*\[\s*\]/.test(body)) { empty = body; continue; }
       return { status: 200, body, source: UPSTREAM[i][0] };
-    } catch { last = 504; }
+    } catch { last = 504; note(i, 504); }
   }
   return empty ? { status: 200, body: empty, source: UPSTREAM[0][0] } : { status: last === 429 ? 429 : 502 };
 }
 
 export default {
   async fetch(req, env = {}, ctx = {}) {
-    const cors = { 'Access-Control-Allow-Origin': env.ALLOWED_ORIGIN || '*', 'Access-Control-Expose-Headers': 'X-Source', Vary: 'Origin' };
+    const cors = { 'Access-Control-Allow-Origin': env.ALLOWED_ORIGIN || '*', 'Access-Control-Expose-Headers': 'X-Source, X-Stale', Vary: 'Origin' };
     const reply = (status, body, extra = {}) => new Response(body, { status, headers: { 'Content-Type': 'application/json; charset=utf-8', ...cors, ...extra } });
     if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: { ...cors, 'Access-Control-Allow-Methods': 'GET' } });
     const url = new URL(req.url), path = url.pathname.replace(/^\/api/, '').replace(/\/$/, '');
@@ -45,6 +52,8 @@ export default {
       const u = await req.json().catch(() => null); if (u) await onUpdate(u, env).catch(e => console.error(e)); return reply(200, '{}');
     }
     if (req.method !== 'GET') return reply(405, '{"error":"method"}');
+    if (path === '/version') return reply(200, JSON.stringify({ version: VERSION }), { 'Cache-Control': 'no-store' });
+    if (path === '/health') return reply(200, JSON.stringify({ version: VERSION, now: Date.now(), clock: !!env.GITHUB_TOKEN, telegram: botReady(env), lolKey: !!env.ADSBLOL_KEY, sources: seen }), { 'Cache-Control': 'no-store' });
     if (path === '/telegram/info') { const b = botReady(env) ? await tg(env, 'getMe') : null; return reply(200, JSON.stringify({ bot: b?.ok ? b.result.username : null }), { 'Cache-Control': 'max-age=300' }); }
     if (path === '/telegram/setup') { // קובע שהבוט ישלח הודעות לכתובת הזו. אין בפעולה הזו פרמטרים מבחוץ
       if (!botReady(env)) return reply(400, JSON.stringify({ ok: false, error: 'missing TELEGRAM_TOKEN or KV binding WATCH' }));
@@ -55,7 +64,7 @@ export default {
     if (cached) return cached;
     const tr = /^\/trace\/([0-9a-fA-F]{6})$/.exec(path);
     if (tr) { // המסלול המלא מאז ההמראה, מהממשק הרשמי של adsb.lol. מכסה יומית, ולכן נשמר 4 דקות
-      const r = await fetch('https://api.adsb.lol/1/trace/full/' + tr[1].toLowerCase(), { headers: { 'User-Agent': 'skywatch-map (personal, non-commercial)' }, signal: AbortSignal.timeout(15000) }).catch(() => null);
+      const r = await fetch('https://api.adsb.lol/1/trace/full/' + tr[1].toLowerCase(), { headers: lolHeaders(env), signal: AbortSignal.timeout(15000) }).catch(() => null);
       if (!r?.ok) return reply(r?.status === 404 ? 404 : r?.status === 429 ? 429 : 502, '{"error":"trace"}');
       const res = reply(200, JSON.stringify(lastLeg(await r.json())), { 'Cache-Control': 'public, max-age=240' }); if (cache) ctx.waitUntil?.(cache.put(key, res.clone())); return res;
     }
@@ -66,14 +75,38 @@ export default {
       if (!r?.ok) return reply(502, '{"error":"photo"}');
       const res = reply(200, await r.text(), { 'Cache-Control': 'public, max-age=3600' }); if (cache) ctx.waitUntil?.(cache.put(key, res.clone())); return res;
     }
-    const r = await flights(path);
-    if (r.status !== 200) return reply(r.status, JSON.stringify({ error: r.status === 404 ? 'unknown path' : 'upstream' }));
-    const res = reply(200, r.body, { 'Cache-Control': 'public, max-age=5', 'X-Source': r.source });
-    if (cache) ctx.waitUntil?.(cache.put(key, res.clone()));
+    // נתון חי: מטמון של 20 שניות. עותק נוסף נשמר 15 דקות ומוחזר, עם גילו, כשכל המקורות חסומים
+    const oldKey = new Request(url.origin + '/last' + path), r = await flights(path, env);
+    if (r.status !== 200) {
+      const old = r.status === 404 ? null : await cache?.match(oldKey);
+      if (old) { const age = Math.round((Date.now() - +old.headers.get('X-Saved')) / 1000); return reply(200, old.body, { 'Cache-Control': 'public, max-age=10', 'X-Source': old.headers.get('X-Source') || '', 'X-Stale': String(age) }); }
+      return reply(r.status, JSON.stringify({ error: r.status === 404 ? 'unknown path' : 'upstream' }));
+    }
+    const res = reply(200, r.body, { 'Cache-Control': 'public, max-age=20', 'X-Source': r.source });
+    if (cache) ctx.waitUntil?.(Promise.all([cache.put(key, res.clone()), cache.put(oldKey, reply(200, r.body, { 'Cache-Control': 'public, max-age=900', 'X-Source': r.source, 'X-Saved': String(Date.now()) }))]));
     return res;
   },
-  async scheduled(_e, env) { if (botReady(env)) await tick(env); },
+  async scheduled(e, env) { const now = e?.scheduledTime || Date.now(); await Promise.allSettled([clock(env, now), deadman(env, now), botReady(env) ? tick(env, now) : null]); },
 };
+
+/* ===================== שעון ומתג מוות ===================== */
+const dataRepo = env => env.DATA_REPO || DEFAULT_REPO, MAX_QUIET = 60;
+/** מפעיל את האוסף ב-GitHub כל 10 דקות, כי התזמון של GitHub עצמו לא אמין */
+export async function clock(env, now) {
+  if (!env.GITHUB_TOKEN || Math.floor(now / 60e3) % 10 !== 3) return null;
+  const r = await fetch(`https://api.github.com/repos/${dataRepo(env)}/actions/workflows/collect.yml/dispatches`, { method: 'POST', headers: { Authorization: 'Bearer ' + env.GITHUB_TOKEN, Accept: 'application/vnd.github+json', 'User-Agent': 'falilo-skywatch', 'Content-Type': 'application/json' }, body: '{"ref":"main"}', signal: AbortSignal.timeout(15000) }).catch(() => null);
+  if (r?.status !== 204) console.error('dispatch failed', r?.status); return r?.status ?? 0;
+}
+/** אם האיסוף שותק יותר משעה, הבעלים מקבל הודעה אחת. וגם כשהוא חוזר */
+export async function deadman(env, now) {
+  if (!botReady(env) || Math.floor(now / 60e3) % 10 !== 8) return;
+  const chat = String(env.TELEGRAM_CHATS || '').split(/[\s,]+/).filter(Boolean)[0] || (await env.WATCH.get('list', 'json'))?.owner; if (!chat) return;
+  let t = null; try { const r = await fetch(`https://raw.githubusercontent.com/${dataRepo(env)}/data/health.json`, { signal: AbortSignal.timeout(10000) }); if (r.ok) t = (await r.json()).t; } catch {}
+  if (!t) return; // בלי תשובה מ-GitHub אי אפשר לדעת, ולכן לא מתריעים
+  const quiet = Math.round((now - t) / 60e3), was = await env.WATCH.get('dead', 'json'), dead = quiet > MAX_QUIET; if (dead === !!was?.dead) return;
+  const sent = await tg(env, 'sendMessage', { chat_id: chat, text: dead ? `⚠️ איסוף הנתונים נעצר. הנתון האחרון מלפני ${quiet} דקות.\nhttps://github.com/${dataRepo(env)}/actions` : '✅ איסוף הנתונים חזר לפעול.' });
+  if (sent?.ok) await env.WATCH.put('dead', JSON.stringify({ dead, t: now }));
+}
 
 /** הטיסה האחרונה בלבד: [[זמן, רוחב, אורך, גובה], ...]. from='takeoff' אם המסלול מתחיל בהמראה */
 export function lastLeg(j) {
@@ -106,7 +139,7 @@ async function hookSecret(env) { const h = await crypto.subtle.digest('SHA-256',
 export async function tg(env, method, body = {}) { try { const r = await fetch(`https://api.telegram.org/bot${env.TELEGRAM_TOKEN}/${method}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(15000) }); return await r.json(); } catch { return null; } }
 const say = (env, chat, text, extra = {}) => tg(env, 'sendMessage', { chat_id: chat, text, link_preview_options: { is_disabled: true }, ...extra });
 const sample = a => ({ hex: String(a.hex).toLowerCase(), cs: String(a.flight || '').trim(), reg: a.r || '', type: a.t || '', ground: a.alt_baro === 'ground', alt: a.alt_baro === 'ground' ? 0 : a.alt_baro ?? a.alt_geom ?? null, gs: a.gs ?? 0, vr: a.baro_rate ?? a.geom_rate ?? 0, sq: a.squawk || '', bad: /^adsb/.test(a.type || '') && ((typeof a.nac_p === 'number' && a.nac_p < 8) || (typeof a.nic === 'number' && a.nic < 7)), lat: a.lat, lon: a.lon, age: a.seen_pos ?? a.seen ?? 0 });
-async function find(path) { const r = await flights(path); if (r.status !== 200) return null; try { return (JSON.parse(r.body).ac || []).map(sample).filter(a => a.age < 90 && a.lat !== undefined); } catch { return null; } }
+async function find(path, env) { const r = await flights(path, env); if (r.status !== 200) return null; try { return (JSON.parse(r.body).ac || []).map(sample).filter(a => a.age < 90 && a.lat !== undefined); } catch { return null; } }
 
 /** מכונת מצבים. st: {s:'',a|g, alt, vr, t, lat, lon, em}. מחזיר אירוע או null, ומעדכן את st */
 export function advance(st, a, now) {
@@ -164,7 +197,7 @@ async function describe(ev, w, st) {
 // 'list' נכתב רק כשמוסיפים או מסירים מעקב, 'state' נכתב רק מהבדיקה המתוזמנת. כך הם לא דורסים זה את זה
 const read = async (env, k, d) => (await env.WATCH.get(k, 'json')) || d;
 // נתוני עזר מהמאגר: גבולות מדינות (נשמרים בזיכרון) וחריגות נתיב שהאוסף מצא
-let geoCache = null; const repo = env => `https://raw.githubusercontent.com/${env.DATA_REPO || 'gotaoren1-oss/falilo-fly'}`;
+let geoCache = null; const repo = env => `https://raw.githubusercontent.com/${env.DATA_REPO || DEFAULT_REPO}`;
 const grab = async u => { try { const r = await fetch(u, { signal: AbortSignal.timeout(8000) }); return r.ok ? await r.json() : null; } catch { return null; } };
 const sigOf = all => JSON.stringify(Object.entries(all).map(([k, v]) => [k, v.s, v.em, v.hex, v.co, v.g, v.r, v.done, Math.min(v.gb || 0, 2), v.g ? v.gk : 0]));
 export async function tick(env, now = Date.now(), wait = 1150) {
@@ -176,12 +209,12 @@ export async function tick(env, now = Date.now(), wait = 1150) {
   const state = w => (all[w.id] ??= { s: '', alt: null, vr: 0, t: 0, em: '' });
   // מטוסים מוכרים: בקשה אחת לכולם
   const hexes = [...new Set(watches.map(w => (w.kind === 'hex' ? w.val : state(w).s === 'a' ? state(w).hex : null)).filter(Boolean))]; let failed = false;
-  for (let i = 0; i < hexes.length; i += 20) { const r = await find('/hex/' + hexes.slice(i, i + 20).join(',')); if (r) r.forEach(a => got.set(a.hex, a)); else failed = true; await sleep(wait); }
+  for (let i = 0; i < hexes.length; i += 20) { const r = await find('/hex/' + hexes.slice(i, i + 20).join(','), env); if (r) r.forEach(a => got.set(a.hex, a)); else failed = true; await sleep(wait); }
   const result = new Map();
   for (const w of watches) if (w.kind === 'hex') result.set(w.id, got.get(w.val) || null); else { const a = got.get(state(w).hex); if (a && variants(w.val).includes(a.cs)) result.set(w.id, a); }
   // טיסות שעוד לא נמצאו: עד 8 חיפושים בדקה, לפי תור
   const todo = watches.filter(w => w.kind === 'cs' && !result.has(w.id)).flatMap(w => variants(w.val).slice(0, 4).map(v => [w, v])), n = todo.length, start = n ? (Math.floor(now / MIN) * 8) % n : 0, asked = new Set();
-  for (let i = 0; i < Math.min(8, n); i++) { const [w, v] = todo[(start + i) % n]; if (result.get(w.id)) continue; const r = await find('/callsign/' + v); await sleep(wait); if (!r) continue; asked.add(w.id); const a = r.find(x => x.cs === v); if (a) result.set(w.id, a); }
+  for (let i = 0; i < Math.min(8, n); i++) { const [w, v] = todo[(start + i) % n]; if (result.get(w.id)) continue; const r = await find('/callsign/' + v, env); await sleep(wait); if (!r) continue; asked.add(w.id); const a = r.find(x => x.cs === v); if (a) result.set(w.id, a); }
   for (const w of watches) {
     const st = state(w), a = result.get(w.id) || null; if (!a && ((w.kind === 'hex' && failed) || (w.kind === 'cs' && failed && st.s === 'a'))) continue;
     // בלי מידע לא מסיקים כלום, חוץ מטיסה שכבר היתה באוויר
@@ -219,9 +252,9 @@ export async function onUpdate(u, env) {
   if (!deep && /^\/(start|help)/.test(t)) return say(env, chat, HELP);
   if (mine().length >= MAX_WATCH && !deep) return say(env, chat, `אפשר עד ${MAX_WATCH} מעקבים. הסירו אחד קודם.`, keys());
   t = t.replace(/^\/\w+\s*/, '').trim(); let w = null, a = null;
-  if (deep?.[1] === 'hex' || (!deep && /^[0-9a-f]{6}$/i.test(t) && !/^[A-Z]{3}\d{3}$/i.test(t))) { const hex = (deep?.[2] || t).toLowerCase(); a = (await find('/hex/' + hex))?.[0]; w = { kind: 'hex', val: hex, label: a?.reg || hex.toUpperCase() }; }
-  else if (!deep && /^(?=.*-)[A-Za-z0-9-]{4,9}$/.test(t)) { a = (await find('/reg/' + t.toUpperCase()))?.[0]; if (!a) return say(env, chat, `${t.toUpperCase()} לא נקלט כרגע, ולכן אי אפשר לזהות אותו. נסו שוב כשהוא באוויר, או עקבו לפי מספר טיסה.`); w = { kind: 'hex', val: a.hex, label: t.toUpperCase() }; }
-  else { const v = variants(deep?.[2] || t); if (!v.length || !/\d/.test(v[0])) return say(env, chat, 'לא זיהיתי מספר טיסה.\n\n' + HELP); w = { kind: 'cs', val: v[0], label: v[0] }; for (const c of v.slice(0, 4)) { a = (await find('/callsign/' + c))?.find(x => x.cs === c); if (a) { w.val = w.label = c; break; } await sleep(1150); } }
+  if (deep?.[1] === 'hex' || (!deep && /^[0-9a-f]{6}$/i.test(t) && !/^[A-Z]{3}\d{3}$/i.test(t))) { const hex = (deep?.[2] || t).toLowerCase(); a = (await find('/hex/' + hex, env))?.[0]; w = { kind: 'hex', val: hex, label: a?.reg || hex.toUpperCase() }; }
+  else if (!deep && /^(?=.*-)[A-Za-z0-9-]{4,9}$/.test(t)) { a = (await find('/reg/' + t.toUpperCase(), env))?.[0]; if (!a) return say(env, chat, `${t.toUpperCase()} לא נקלט כרגע, ולכן אי אפשר לזהות אותו. נסו שוב כשהוא באוויר, או עקבו לפי מספר טיסה.`); w = { kind: 'hex', val: a.hex, label: t.toUpperCase() }; }
+  else { const v = variants(deep?.[2] || t); if (!v.length || !/\d/.test(v[0])) return say(env, chat, 'לא זיהיתי מספר טיסה.\n\n' + HELP); w = { kind: 'cs', val: v[0], label: v[0] }; for (const c of v.slice(0, 4)) { a = (await find('/callsign/' + c, env))?.find(x => x.cs === c); if (a) { w.val = w.label = c; break; } await sleep(1150); } }
   const old = mine().find(x => x.kind === w.kind && x.val === w.val);
   if (old) { if (deep?.[3]) { old.opts = deep[3]; old.until = deep[4] ? 1 : 0; await save(); return say(env, chat, `המעקב אחרי ${old.label} עודכן.`, panel(old)); } return say(env, chat, `${w.label} כבר במעקב.`, panel(old)); }
   if (mine().length >= MAX_WATCH) return say(env, chat, `אפשר עד ${MAX_WATCH} מעקבים. הסירו אחד קודם.`, keys());

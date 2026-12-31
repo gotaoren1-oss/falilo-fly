@@ -2,7 +2,7 @@
 import { readFile, writeFile, mkdir, rename } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
-import proxy from '../worker/worker.js';
+import { lolHeaders } from '../worker/worker.js';
 import { prepZones } from '../js/geo.js';
 import { normalize, pack } from '../js/aircraft.js';
 import { isoOf, heOf } from '../js/country.js';
@@ -16,34 +16,54 @@ const AREAS = [[32, 36], [33.5, 43.5], [34.5, 49.5], [30.5, 54], [34, 59], [25, 
 // שאר העולם: לתצוגה בלבד. נשמר בקובץ נפרד ולא משפיע על הניתוח. קצב הפניות מתחת למגבלה של המקור (אחת לשנייה)
 const box = (la0, la1, lo0, lo1) => { const o = []; for (let la = la0; la <= la1; la += 6) for (let lo = lo0, st = 6 / Math.cos(la * Math.PI / 180); lo <= lo1; lo += st) o.push([la, +lo.toFixed(1)]); return o; };
 const WORLD = [...box(38, 62, -8, 40), ...box(27, 51, -122, -68), ...box(20, 26, -106, -78), ...box(10, 28, 70, 90), ...box(1, 19, 98, 122), ...box(24, 42, 104, 142), ...box(-36, -24, 138, 153), ...box(-30, -6, -60, -38), ...box(-34, -26, 20, 32), [-32, 116], [6, 3], [9, 39], [-1, 37], [34, -6], [36, 5], [36, 10], [51, 71], [43, 77], [56, 61], [55, 83], [64, -20], [5, -74], [-12, -77], [-33, -70], [9, -80], [21, -157], [61, -150], [-37, 175]];
+// העולם מחולק ל-6 פרוסות, ובכל מחזור נאספת אחת. כך הכול מתעדכן פעם בשעה, בלי להעמיס ובלי ריצה ארוכה
+const UA = { 'User-Agent': 'skywatch-map/1.0 (personal, non-commercial)' };
+const SLICES = 6, VERSION_DATA = 1;
+// תקציב יומי. adsb.fi: אין מכסה יומית מפורסמת, רק קצב, ולכן זו תקרה שלנו. adsb.lol: 500 לכל IP, 1,000 עם מפתח
+const CAPS = { 'adsb.fi': 8000, 'adsb.lol': process.env.ADSBLOL_KEY ? 1000 : 500 }, ENV = { ADSBLOL_KEY: process.env.ADSBLOL_KEY };
 const KEEP = 28 * 86400e3, HOUR = 3600e3, sleep = ms => new Promise(r => setTimeout(r, ms));
 
+const BACKED = ['history.json', 'routes.json', 'grid.json'];
 function files(dir) {
-  const load = async (f, d) => { try { return JSON.parse(await readFile(path.join(dir, f), 'utf8')); } catch (e) { if (e.code === 'ENOENT') return d; throw e; } };
+  const load = async (f, d) => { try { return JSON.parse(await readFile(path.join(dir, f), 'utf8')); } catch (e) { if (e.code === 'ENOENT') return d; if (BACKED.includes(f)) try { const b = JSON.parse(await readFile(path.join(dir, 'backup-' + f), 'utf8')); console.error(`${f} פגום, שוחזר מהגיבוי`); return b; } catch {} throw e; } };
   const save = async (f, d) => { const p = path.join(dir, f); await writeFile(p + '.tmp', JSON.stringify(d)); await rename(p + '.tmp', p); };
   return { load, save };
+}
+/** דוח מצב: מחזורים, מקורות ותקציב. נקרא על ידי האתר ועל ידי מתג המוות */
+async function healthBook({ load, save }) {
+  const h = await load('health.json', { v: VERSION_DATA, t: 0, cycles: [], sources: {} }), day = new Date().toISOString().slice(0, 10);
+  for (const n in CAPS) { const x = (h.sources[n] ??= {}); if (x.day !== day) { x.day = day; x.today = 0; } x.cap = CAPS[n]; }
+  const count = (n, ok, err) => { const x = h.sources[n]; if (!x) return; x.today++; if (ok) x.okAt = Date.now(); else { x.failAt = Date.now(); x.err = err; } };
+  return { h, count, left: (n, part = 1) => h.sources[n].today < CAPS[n] * part, save: () => save('health.json', h) };
+}
+/** בקשה אחת, עם רישום בתקציב. adsb.fi ראשי. adsb.lol רק כגיבוי, ועד 80% מהמכסה */
+async function ask(p, book, { backup = false } = {}) {
+  const [la, lo] = Array.isArray(p) ? p : [], tries = Array.isArray(p) ? [['adsb.fi', `https://opendata.adsb.fi/api/v3/lat/${la}/lon/${lo}/dist/250`], ...(backup ? [['adsb.lol', `https://api.adsb.lol/v2/point/${la}/${lo}/250`]] : [])] : [['adsb.lol', 'https://api.adsb.lol/v2' + p], ['adsb.fi', 'https://opendata.adsb.fi/api/v2' + p]];
+  for (const [n, u] of tries) {
+    if (!book.left(n, n === 'adsb.lol' ? .8 : 1)) continue;
+    try { const r = await fetch(u, { headers: n === 'adsb.lol' ? lolHeaders(ENV) : UA, signal: AbortSignal.timeout(15000) }); if (!r.ok) { book.count(n, false, String(r.status)); continue; } const j = await r.json(); book.count(n, true); return { ac: j.ac || [], src: n }; } catch (e) { book.count(n, false, e.name === 'TimeoutError' ? 'אין תשובה' : 'שגיאת רשת'); }
+  }
+  return null;
 }
 export async function collect(dir) {
   await mkdir(dir, { recursive: true });
   const { load, save } = files(dir);
   const zones = prepZones(JSON.parse(await readFile(path.join(ROOT, 'data/zones.json'), 'utf8')));
 
+  const book = await healthBook({ load, save }), t0 = Date.now();
+  if (!process.env.FORCE && t0 - book.h.t < 6 * 60e3) return { skipped: 'נאסף לפני פחות מ-6 דקות' };
   const planes = new Map(), sources = new Set(); let failed = 0;
   for (const [la, lo] of AREAS) {
     let ok = false;
     for (let i = 0; i < 3 && !ok; i++) {
-      const r = await proxy.fetch(new Request(`http://x/point/${la}/${lo}/250`));
-      if (r.ok) {
-        const j = await r.json();
-        for (const a of j.ac || []) { const p = normalize(a); if (p && Date.now() - p.t < 90e3) planes.set(p.hex, p); }
-        sources.add(r.headers.get('X-Source')); ok = true;
-      }
+      const r = await ask([la, lo], book, { backup: i > 0 });
+      if (r) { for (const a of r.ac) { const p = normalize(a); if (p && Date.now() - p.t < 90e3) planes.set(p.hex, p); } sources.add(r.src); ok = true; }
       await sleep(ok ? 1500 : 32e3); // חסימה נמשכת חצי דקה
     }
     if (!ok) failed++;
   }
   const list = [...planes.values()], now = Date.now();
-  if (failed === AREAS.length) throw new Error('כל המקורות נכשלו');
+  if (failed === AREAS.length) { await book.save(); throw new Error('כל המקורות נכשלו'); }
 
   const live = await load('live.json', {}), hist = await load('history.json', { runs: [] }), grid = await load('grid.json', { blocks: [], recent: [] }), log = await load('events.json', { events: [], zones: {} });
   const routes = await load('routes.json', {});
@@ -92,29 +112,27 @@ export async function collect(dir) {
   if (now - wx.t > 25 * 60e3) try { wx.items = parseSigmets(await get('https://aviationweather.gov/api/data/isigmet?format=json'), now); wx.t = now; } catch (e) { console.error('sigmet:', e.message); }
   await save('sigmets.json', wx);
   // מטוסים צבאיים בכל העולם: לתצוגה בלבד, אחרי שחושבו המדדים
-  const r = await proxy.fetch(new Request('http://x/mil')); let mil = 0;
-  if (r.ok) for (const x of (await r.json()).ac || []) { const p = normalize(x); if (p && !planes.has(p.hex) && Date.now() - p.t < 180e3) { planes.set(p.hex, p); list.push(p); mil++; } }
+  const r = await ask('/mil', book); let mil = 0;
+  if (r) for (const x of r.ac) { const p = normalize(x); if (p && !planes.has(p.hex) && Date.now() - p.t < 180e3) { planes.set(p.hex, p); list.push(p); mil++; } }
   await save('live.json', { t: now, src: [...sources], failed, planes: list.map(pack), trails });
   await save('history.json', hist); await save('grid.json', grid); await save('events.json', log);
+  // גיבוי יומי של מה שאי אפשר לאסוף מחדש
+  if (book.h.backupDay !== new Date(now).toISOString().slice(0, 10)) { await save('backup-history.json', hist); await save('backup-routes.json', routes); await save('backup-grid.json', grid); book.h.backupDay = new Date(now).toISOString().slice(0, 10); }
+  book.h.t = now; book.h.cycles = [...book.h.cycles.filter(t => now - t < 7 * 86400e3), now]; book.h.failedAreas = failed; book.h.seconds = Math.round((Date.now() - t0) / 1000); await book.save();
   return { planes: list.length, failed, runs: hist.runs.length, worldMilitary: mil, sigmets: wx.items.length, checkedRoutes: cmp.checked, offRoute: cmp.dev.size, countries: Object.keys(risk.countries).length, errors: risk.errors, alerts: a.zones.filter(z => z.level).map(z => z.id) };
 }
+/** פרוסה אחת מתוך 6. כל פרוסה נשמרת עם הזמן שלה */
 export async function collectWorld(dir) {
-  const { load, save } = files(dir);
-  // כיסוי עולמי, אחרי שהנתונים החשובים כבר נשמרו
-  let world = 0, worldBad = 0;
-  {
-    const all = new Map(), have = new Set((await load('live.json', { planes: [] })).planes.map(r => r[0])); let bad = 0;
-    for (const [la, lo] of WORLD) {
-      for (let i = 0; i < 2; i++) {
-        const r = await proxy.fetch(new Request(`http://x/point/${la}/${lo}/250`)).catch(() => null);
-        if (r?.ok) { for (const x of (await r.json()).ac || []) { const p = normalize(x); if (p && !have.has(p.hex) && !p.ground && Date.now() - p.t < 90e3) all.set(p.hex, p); } await sleep(1600); break; }
-        bad++; await sleep(32e3);
-      }
-      if (bad > 6) break;
-    }
-    worldBad = bad; world = all.size; if (world) await save('world-planes.json', { t: Date.now(), planes: [...all.values()].map(p => { p.desc = ''; return pack(p); }) });
+  const io = files(dir), book = await healthBook(io), have = new Set((await io.load('live.json', { planes: [] })).planes.map(r => r[0]));
+  const w = { slices: await io.load('world-slices.json', {}) }, now = Date.now();
+  const n = [...Array(SLICES).keys()].sort((a, b) => (w.slices[a]?.t || 0) - (w.slices[b]?.t || 0))[0], got = new Map(); let bad = 0; // תמיד הפרוסה הישנה ביותר
+  for (const p of WORLD.filter((_, i) => i % SLICES === n)) {
+    const r = await ask(p, book); if (r) { for (const x of r.ac) { const q = normalize(x); if (q && !q.ground && Date.now() - q.t < 90e3) got.set(q.hex, q); } await sleep(1600); } else { if (++bad > 2) break; await sleep(32e3); }
   }
-  return { world, worldErrors: worldBad };
+  if (got.size) w.slices[n] = { t: Date.now(), planes: [...got.values()].map(p => { p.desc = ''; return pack(p); }) };
+  const all = new Map(); for (const s of Object.values(w.slices).sort((a, b) => a.t - b.t)) if (now - s.t < 100 * 60e3) for (const r of s.planes) if (!have.has(r[0])) all.set(r[0], r);
+  w.t = Date.now(); w.planes = [...all.values()]; await io.save('world-planes.json', { t: w.t, planes: w.planes }); await io.save('world-slices.json', w.slices); await book.save();
+  return { slice: n, got: got.size, world: w.planes.length, bad };
 }
 /** אחרי 48 שעות שומרים ממוצע שעתי בלבד */
 export function compact(runs, now) {
@@ -132,7 +150,6 @@ export function compact(runs, now) {
   });
   return [...old, ...out];
 }
-const UA = { 'User-Agent': 'skywatch-map/1.0 (personal, non-commercial)' };
 const get = async u => { const r = await fetch(u, { headers: UA, signal: AbortSignal.timeout(25000) }); if (!r.ok) throw new Error(`${r.status} ${u}`); return r.json(); };
 /** מקור שנכשל משאיר את הערכים הקודמים, ושינוי ברמה נרשם ביומן */
 async function advisories(risk, zones, now) {

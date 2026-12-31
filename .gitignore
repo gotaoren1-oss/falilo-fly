@@ -16,3 +16,6 @@ package-lock.json
 node_modules
 data/flags.json
 data/world-planes.json
+data/health.json
+data/world-slices.json
+data/backup-*.json

@@ -1,13 +1,16 @@
 name: collect
+# השעון הראשי הוא ה-Worker, כל 10 דקות. התזמון כאן הוא גיבוי בלבד, כי GitHub מעכב ומשמיט ריצות
 on:
-  schedule: [{ cron: '3,13,23,33,43,53 * * * *' }]
+  schedule: [{ cron: '17,47 * * * *' }]
   workflow_dispatch:
 permissions: { contents: write }
+# ריצה אחת בכל רגע. לא מבטלים ריצה פעילה, כדי לא לאבד מחזור שכמעט הסתיים
 concurrency: { group: collect, cancel-in-progress: false }
 jobs:
   collect:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 9
+    env: { ADSBLOL_KEY: '${{ secrets.ADSBLOL_KEY }}' }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -24,7 +27,7 @@ jobs:
       - name: Publish
         run: sh scripts/publish.sh out
         env: { GITHUB_TOKEN: '${{ github.token }}' }
-      - name: Collect the rest of the world
+      - name: Collect one slice of the world
         run: node scripts/collect.mjs out world
       - name: Publish
         run: sh scripts/publish.sh out

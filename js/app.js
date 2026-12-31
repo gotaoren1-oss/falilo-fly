@@ -5,7 +5,7 @@ import { gpsBad, measure, assessZones, gridDiff, inspect, compareRoutes, mergeRo
 import { countryRisk, LEVELS } from './risk.js';
 import { heOf } from './country.js';
 import { explain, isOff, axes, typical, line } from './explain.js';
-import { variants, observe, wanted, eventText, prepGeo, countryAt, OPTS } from '../worker/worker.js';
+import { variants, VERSION, observe, wanted, eventText, prepGeo, countryAt, OPTS } from '../worker/worker.js';
 import { Sim } from './sim.js';
 
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
@@ -23,6 +23,7 @@ function sync(a, b) {
 }
 function one(o, n) {
   if (o.nodeType !== 1) { if (o.nodeValue !== n.nodeValue) o.nodeValue = n.nodeValue; return; }
+  if ('keep' in o.dataset) { if (o.className !== n.className) o.className = n.className; return; } // תוכן ומצב שמנוהלים בנפרד
   for (const { name } of [...o.attributes]) if (!n.hasAttribute(name)) o.removeAttribute(name);
   for (const { name, value } of n.attributes) if (o.getAttribute(name) !== value) o.setAttribute(name, value);
   if (!('keep' in o.dataset)) sync(o, n);
@@ -259,7 +260,7 @@ function drawLayers() {
   const ln = c => `<i class="ln" style="background:${c}"></i>`, sq = c => `<i style="background:${c}"></i>`, dot = (c, e) => `<i style="background:${c};border-radius:50%${e ? `;box-shadow:0 0 0 2px ${e}` : ''}"></i>`;
   $('#legend').innerHTML = `<div>${ln(COL.normal)}נתיב רגיל <i class="ln chg"></i>שינוי מהנתיב (מקווקו)</div><div>${dot(COL.mil)}צבאי ${dot(COL.isr)}ישראלי ${dot(COL.isr, COL.mil)}צבאי ישראלי ${dot(COL.other)}אחר</div>`
     + (S.mode === 'live' && snapN() ? `<div>${dot('#ffffff8c')}חיוור: נתון שמור, לא חי</div>` : '') + (S.mode === 'sim' ? `<div>${dot('#ffffff59')}באזור בלי מקלטים</div>` : !S.axes.length && L.axes ? '<div>הנתיבים הירוקים יופיעו אחרי 3 טיסות קודמות באותו מספר</div>' : '')
-    + (L.diff ? g.cells.length || g.days >= 3 ? `<div>${sq(COL.more)}יותר תנועה מהרגיל ${sq(COL.less)}פחות</div>` : `<div>צפיפות: נלמדו ${g.days || 0} מתוך 3 ימים</div>` : '')
+    + (L.diff ? g.cells.length || g.days >= 7 ? `<div>${sq(COL.more)}יותר תנועה מהרגיל ${sq(COL.less)}פחות</div>` : `<div>צפיפות: נלמדו ${g.days || 0} מתוך 7 ימים</div>` : '')
     + (L.risk ? '<div><i style="background:#4f8f8a"></i>שגרה <i style="background:#d9b860"></i>זהירות <i style="background:#e08a4a"></i>לשקול מחדש <i style="background:#d6455f"></i>לא לנסוע</div>' : '')
     + (L.gps ? `<div>${sq(COL.jam)}שיעור מטוסים עם דיוק GPS ירוד</div>` : '');
 }
@@ -301,7 +302,7 @@ function spark(z) {
   const end = S.air.now, pts = S.runs.filter(r => end - r[0] <= 24 * 3600e3).map(r => [r[0], i(r)]); if (pts.length < 2) return '<svg></svg>';
   const base = z[z.series].value, t0 = pts[0][0], mx = Math.max(4, base || 0, ...pts.map(p => p[1])) * 1.1, x = t => ((t - t0) / (end - t0) * 108 + 1).toFixed(1), y = v => (33 - v / mx * 31).toFixed(1);
   const c = z.reasons.some(r => r.kind === 'drop') ? COL.changed : z.reasons.some(r => r.kind === 'surge') ? COL.more : '#9db0b2';
-  return `<svg viewBox="0 0 110 34" aria-hidden="true">${base !== null && z.days >= 3 ? `<line x1="0" x2="110" y1="${y(base)}" y2="${y(base)}" stroke="#5a7a83" stroke-dasharray="3 3"/>` : ''}<polyline fill="none" stroke="${c}" stroke-width="1.6" points="${pts.map(p => x(p[0]) + ',' + y(p[1])).join(' ')}"/></svg>`;
+  return `<svg viewBox="0 0 110 34" aria-hidden="true">${base !== null && z.days >= 7 ? `<line x1="0" x2="110" y1="${y(base)}" y2="${y(base)}" stroke="#5a7a83" stroke-dasharray="3 3"/>` : ''}<polyline fill="none" stroke="${c}" stroke-width="1.6" points="${pts.map(p => x(p[0]) + ',' + y(p[1])).join(' ')}"/></svg>`;
 }
 function renderAir() {
   const A = S.air, n = A.zones.filter(z => z.level >= 2).length, b = $('#air-badge'); b.hidden = !n; b.textContent = n;
@@ -313,12 +314,12 @@ function renderAir() {
     if (A.shift) head.push(`<p class="shift">התנועה עוברת מ<b>${A.shift.from.map(esc).join(', ')}</b> אל <i>${A.shift.to.map(esc).join(', ')}</i></p>`);
     else if (!n && A.coverage === 'ok' && !A.zones[0]?.learning) head.push('<p>לא זוהה שינוי חריג.</p>');
     if (S.cmp.checked) head.push(`<p>${S.cmp.checked} טיסות הושוו לנתיב הרגיל שלהן, ${S.cmp.dev.size ? `<b class="bad">${S.cmp.dev.size} סוטות</b>` : 'אף אחת לא סוטה'}.</p>`);
-    if (A.zones[0]?.learning) head.push(`<p>לומד את התנועה הרגילה: ${A.zones[0].days} מתוך 3 ימים. עד אז מזוהות רק נפילות חדות.</p>`);
+    if (A.zones[0]?.learning) head.push(`<p>לומד את התנועה הרגילה: ${A.zones[0].days} מתוך 7 ימים. עד אז מזוהות רק נפילות חדות.</p>`);
   }
   morph($('#air-head'), head.join(''));
   morph($('#zones'), A.zones.map(z => {
     const main = z[z.series], what = z.series === 'gate' ? 'בגבולות' : 'טיסות חולפות';
-    const st = z.reasons[0]?.text || (z.blind && !main.now && !(main.value > 0) ? 'אין קליטה באזור' : `${main.now.toFixed(0)} ${what}${z.days >= 3 ? `, רגיל ${main.value.toFixed(0)}` : ''}`);
+    const st = z.reasons[0]?.text || (z.blind && !main.now && !(main.value > 0) ? 'אין קליטה באזור' : `${main.now.toFixed(0)} ${what}${z.days >= 7 ? `, רגיל ${main.value.toFixed(0)}` : ''}`);
     return `<li data-k="${z.id}" class="l${z.level}"><button type="button" class="z" data-z="${z.id}" aria-expanded="${open.has(z.id)}"><h3>${esc(z.he)}</h3>${spark(z)}<span class="st">${esc(st)}</span></button>${open.has(z.id) ? `<ul>${z.reasons.slice(1).map(r => `<li>${esc(r.text)}</li>`).join('')}<li>טיסות חולפות כרגע: ${z.hi.now.toFixed(0)}</li><li>נכנסות או יוצאות בגבולות: ${z.gate.now.toFixed(0)}</li><li>צבאיות גלויות: ${z.mil.now.toFixed(0)}</li>${z.blind ? '<li>כמעט אין כאן מקלטים, ולכן המעקב נעשה לפי התנועה בגבולות.</li>' : ''}</ul>` : ''}</li>`;
   }).join(''));
 }
@@ -477,7 +478,7 @@ async function loadSnapshot() {
     const live = await getJson('live.json');
     const [h, g, e, k, ro, wx] = await Promise.all(['history.json', 'grid.json', 'events.json', 'risk.json', 'routes.json', 'sigmets.json'].map(f => getJson(f).catch(() => null)));
     if (S.mode === 'sim') return;
-    S.snapT = live.t; S.risk = k || S.risk; S.routes = ro || S.routes; S.sigmets = wx?.items || []; axesAt = 0; S.runs = h?.runs || []; S.grid = g; S.err = '';
+    loadHealth(); S.snapT = live.t; S.risk = k || S.risk; S.routes = ro || S.routes; S.sigmets = wx?.items || []; axesAt = 0; S.runs = h?.runs || []; S.grid = g; S.err = '';
     const own = S.events.filter(x => !x.key?.startsWith('z') && !e?.events.some(y => y.key === x.key)); S.events = [...(e?.events || []), ...(S.mode === 'live' ? own : [])];
     if (S.mode !== 'sim') loadWorld();
     for (const x in live.trails) if (!S.trails[x] || S.mode !== 'live') S.trails[x] = live.trails[x];
@@ -526,7 +527,7 @@ let gate = Promise.resolve();
 // מתווך מרוחק חולק כתובת עם אתרים אחרים, ולכן שואלים אותו לאט. חסימה מאטה עוד, והצלחות מחזירות לקצב הרגיל
 const remote = () => /^https?:/.test(proxyUrl()), PACE = { min: 4000, now: 4000 }, pace = () => (remote() ? PACE.now : 1300);
 const ttl = p => (p.kind === 'mil' ? Math.max(S.ttl || 75e3, 260e3) : S.ttl || 75e3), OLD = 90 * 60e3;
-async function api(path) { const turn = gate; let free; gate = new Promise(r => (free = r)); await turn; setTimeout(free, remote() ? 2500 : 1150); const r = await fetch(proxyUrl() + path); if (!r.ok) { if (r.status === 429) PACE.now = Math.min(15e3, PACE.now * 1.6); throw Object.assign(new Error(r.status), { status: r.status }); } PACE.now = Math.max(PACE.min, PACE.now * .95); const j = await r.json(), ac = j.ac || []; ac.at = typeof j.now === 'number' && j.now > 1e12 ? Math.min(Date.now(), j.now) : Date.now(); return ac; }
+async function api(path) { const turn = gate; let free; gate = new Promise(r => (free = r)); await turn; setTimeout(free, remote() ? 2500 : 1150); const r = await fetch(proxyUrl() + path); if (!r.ok) { if (r.status === 429) PACE.now = Math.min(15e3, PACE.now * 1.6); throw Object.assign(new Error(r.status), { status: r.status }); } PACE.now = Math.max(PACE.min, PACE.now * .95); const j = await r.json(), ac = j.ac || []; ac.stale = +(r.headers.get('X-Stale') || 0); ac.src = r.headers.get('X-Source') || ''; if (ac.src) S.src = ac.src; ac.at = typeof j.now === 'number' && j.now > 1e12 ? Math.min(Date.now(), j.now) : Date.now(); return ac; }
 let farAt = 0;
 async function liveLoop() {
   const my = ++gen; let fails = 0;
@@ -539,7 +540,7 @@ async function liveLoop() {
         const ac = await api(`/point/${la.toFixed(1)}/${wrap(lo).toFixed(1)}/${r}`), now = Date.now(); if (my !== gen) return;
         // תשובה חיה מחליפה את תמונת המצב השמורה באזור הזה
         for (const [h, p] of S.planes) if (p.snap && dist(la, lo, p.lat, p.lon) < r) { S.planes.delete(h); S.flags.delete(h); }
-        for (const a of ac) { const p = normalize(a, ac.at); if (p && now - p.t < 120e3) { p.got = now; put(p); flag(p); } }
+        for (const a of ac) { const p = normalize(a, ac.at); if (p && ac.stale) { p.snap = true; S.planes.set(p.hex, p); continue; } if (p && now - p.t < 120e3) { p.got = now; put(p); flag(p); } }
         S.lastLive = now; S.liveErr = ''; fails = 0;
       } catch (e) { if (my !== gen) return; fails++; if (fails > 1 || e.status === 429) S.liveErr = e.status === 429 ? 'המקור החי עמוס, ננסה שוב אוטומטית' : 'אין חיבור למקור החי'; refresh(); await sleep(e.status === 429 && remote() ? Math.min(90e3, 30e3 * fails) : Math.min(30e3, 2000 * 2 ** fails)); }
       const far = [...W.keys()].filter(h => /^[0-9a-f]{6}$/.test(h) && Date.now() - (S.planes.get(h)?.got || 0) > 60e3).slice(0, 20); if (far.length && !S.liveErr && Date.now() - farAt > 60e3) { farAt = Date.now(); try { const ac = await api('/hex/' + far.join(',')); if (my !== gen) return; for (const a of ac) { const p = normalize(a, ac.at); if (p) { p.got = Date.now(); put(p); flag(p); } } } catch {} }
@@ -632,7 +633,19 @@ tabs.forEach((b, i) => { b.onclick = () => { show(b.getAttribute('aria-selected'
 $('#pclose').onclick = () => { show(null); nav(true); };
 $('#watches').onclick = e => { const g = e.target.closest('[data-go]')?.dataset.go, x = e.target.closest('[data-stop]')?.dataset.stop; if (x) stopWatch(x); else if (g) S.planes.has(g) ? select(g, true) : toast('המטוס לא נקלט כרגע'); };
 $('#layers').onclick = e => { const b = e.target.closest('button'); if (!b) return; const k = b.dataset.l; L[k] = !L[k]; b.setAttribute('aria-pressed', L[k]); drawLayers(); drawPlanes(); drawLines(); };
-function openSettings(focus) {
+/* ================= מצב המערכת ================= */
+async function loadHealth() { S.health = await getJson('health.json').catch(() => null); const u = proxyUrl(); if (u) try { const r = await fetch(u + '/health'), j = await r.json(); S.proxy = r.ok && j.version ? j : { version: null }; } catch { S.proxy = { version: null }; } if ($('#settings').open) renderHealth(); }
+function renderHealth() {
+  const H = S.health, P = S.proxy, u = proxyUrl(), row = (ok, name, text) => `<li><i class="${ok === true ? 'ok' : ok === false ? 'bad' : ''}">${ok === true ? 'תקין' : ok === false ? 'תקלה' : 'לא ידוע'}</i><b>${name}</b><span>${text}</span></li>`, out = [];
+  const age = H ? Math.round((Date.now() - H.t) / 60e3) : null, day = H ? H.cycles.filter(t => Date.now() - t < 86400e3).length : 0;
+  out.push(row(H ? age <= 25 : null, 'איסוף אוטומטי', H ? `נתון אחרון ${ago(Date.now() - H.t)}. ${day} מחזורים ב-24 שעות, היעד 130.` : 'אין עדיין דוח מהאוסף.'));
+  out.push(row(!u ? null : P?.version === VERSION ? true : P ? false : null, 'מתווך', !u ? 'לא הוגדר.' : !P ? 'בודק.' : P.version === VERSION ? `גרסה ${VERSION}, זהה למאגר.` : P.version ? `פרוסה גרסה ${esc(P.version)}, ובמאגר ${VERSION}. צריך להדביק את הקובץ החדש.` : `הגרסה הפרוסה לא מזדהה. במאגר: ${VERSION}. צריך להדביק את הקובץ החדש.`));
+  if (P?.version) out.push(row(!!P.clock, 'שעון האיסוף', P.clock ? 'המתווך מפעיל את האוסף כל 10 דקות.' : 'חסר סוד GITHUB_TOKEN, ולכן האיסוף תלוי בתזמון של GitHub.'));
+  if (S.mode === 'live') out.push(row(!S.liveErr, 'נתון חי', S.liveErr ? esc(S.liveErr) : S.lastLive ? `עודכן ${hhmm(S.lastLive)}${S.src ? `, מקור ${esc(S.src)}` : ''}.` : 'מתחבר.'));
+  for (const [n, x] of Object.entries(H?.sources || {})) out.push(row(x.okAt && (!x.failAt || x.okAt >= x.failAt), esc(n), `${x.today || 0} בקשות היום${x.cap ? ` מתוך ${x.cap}` : ''}.${x.failAt ? ` כשל אחרון ${ago(Date.now() - x.failAt)}${x.err ? `: ${esc(x.err)}` : ''}.` : ''}`));
+  morph($('#health'), out.join(''));
+}
+function openSettings(focus) { loadHealth(); renderHealth();
   $('#set-proxy').value = store.get('sw-proxy') || cfg.proxy; $('#set-notify').checked = !!store.get('sw-notify'); $('#set-intro').checked = store.get('sw-intro-off') !== '1';
   $('#set-state').textContent = S.mode === 'live' ? 'מחובר לנתונים חיים דרך מתווך. ניתוח האזורים מתעדכן מהאוסף כל כ-10 דקות.' : S.mode === 'sim' ? 'מוצגת הדמיה.' : S.snapT ? `מוצגת תמונת מצב מ-${hhmm(S.snapT)}. לעדכון כל כמה שניות צריך מתווך.` : 'האוסף עדיין לא רץ. ב-GitHub: לשונית Actions, ואז collect ו-Run workflow.';
   $('#set-tg').innerHTML = S.bot ? `מחובר לבוט <a href="https://t.me/${esc(S.bot)}" target="_blank" rel="noopener" dir="ltr">@${esc(S.bot)}</a>. לוחצים על מטוס ובוחרים הודעה, או שולחים לבוט מספר טיסה כמו LY001.` : proxyUrl() ? 'המתווך פועל, אבל לא הוגדר בו בוט. ההוראות ב-README, בסעיף "הודעות בטלגרם".' : 'כדי לקבל הודעות צריך את המתווך ובוט טלגרם אישי. ההקמה חד-פעמית, וההוראות ב-README בסעיף "הודעות בטלגרם".';

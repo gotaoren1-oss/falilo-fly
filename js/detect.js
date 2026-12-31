@@ -47,7 +47,9 @@ export function measure(planes, zones) {
 const median = a => { if (!a.length) return null; const s = [...a].sort((x, y) => x - y), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
 const mean = a => a.reduce((x, y) => x + y, 0) / a.length;
 
-/** runs: [[t, {zone:[...]}, total], ...] ממוין לפי זמן */
+const LEARN_DAYS = 7;
+const isWeekend = t => [5, 6].includes(new Date(t).getUTCDay()); // שישי ושבת
+/** runs: [[t, {zone:[...]}, total], ...] ממוין לפי זמן. מחזיר חציון, ופיזור (MAD) בין הימים */
 export function baselineFor(runs, pick, now) {
   const hr = (now % DAY) / HOUR, days = new Map();
   for (const r of runs) {
@@ -58,11 +60,19 @@ export function baselineFor(runs, pick, now) {
     if (!days.has(d)) days.set(d, []);
     days.get(d).push(pick(r));
   }
-  return { days: days.size, value: median([...days.values()].map(mean)) };
+  let use = [...days]; const n = use.length;
+  // אחרי שבועיים משווים סוף שבוע לסוף שבוע ויום חול ליום חול
+  if (n >= 14) { const same = use.filter(([d]) => isWeekend(now - d * DAY) === isWeekend(now)); if (same.length >= 4) use = same; }
+  const v = use.map(([, x]) => mean(x)), value = median(v);
+  return { days: n, value, mad: value === null ? 0 : median(v.map(x => Math.abs(x - value))) };
 }
-const LEARN_DAYS = 3;
-const drop = (now, base) => base >= 4 && now < base * 0.45 && base - now > 2 * Math.sqrt(base);
-const surge = (now, base) => base !== null && now >= 6 && now > base * 1.6 && now - base > 2.5 * Math.sqrt(Math.max(base, 1));
+// פער מינימלי: גדול גם מהרעש הסטטיסטי של ספירה קטנה וגם מהשונות הרגילה בין ימים
+const noise = (b, k) => Math.max(k * Math.sqrt(Math.max(b.value, 1)), 3 * 1.4826 * b.mad);
+const low = (x, b) => b.value !== null && x < b.value * 0.45 && b.value - x > noise(b, 2);
+const high = (x, b) => b.value !== null && x >= 6 && x > b.value * 1.6 && x - b.value > noise(b, 2.5);
+// last: שני המחזורים האחרונים. שניהם צריכים להראות את השינוי, כדי שקליטה רגעית לא תיצור התראה
+const drop = b => b.value >= 5 && b.last.length >= 2 && low(b.now, b) && b.last.every(x => low(x, b));
+const surge = b => b.last.length >= 2 && high(b.now, b) && b.last.every(x => high(x, b));
 const pct = (now, base) => Math.round((now / base - 1) * 100);
 
 export function assessZones(zones, runs) {
@@ -71,13 +81,14 @@ export function assessZones(zones, runs) {
   const recent = runs.filter(r => now - r[0] <= 35 * MIN).slice(-3);
   const totalNow = mean(recent.map(r => r[2])), tb = baselineFor(runs, r => r[2], now);
   const outage = tb.days >= LEARN_DAYS && tb.value >= 20 && totalNow < tb.value * 0.35;
+  const stat = pick => { const v = recent.map(pick); return { now: mean(v), last: v.slice(-2), ...baselineFor(runs, pick, now) }; };
   const out = zones.map(zone => {
     const get = i => r => r[1][zone.id]?.[i] ?? 0;
     const val = pick => mean(recent.map(pick));
     const gatePick = r => get(3)(r) + get(4)(r);
-    const hi = { now: val(get(1)), ...baselineFor(runs, get(1), now) };
-    const gate = { now: val(gatePick), ...baselineFor(runs, gatePick, now) };
-    const mil = { now: val(get(2)), ...baselineFor(runs, get(2), now) };
+    const hi = stat(get(1));
+    const gate = stat(gatePick);
+    const mil = stat(get(2));
     const jn = val(get(6)), jb = val(get(5)), jam = jn >= 4 ? Math.max(0, jb - 1) / jn : null;
     const learning = hi.days < LEARN_DAYS;
     // אזור שהמקלטים כמעט לא רואים בו מטוסים, גם ביום רגיל
@@ -86,10 +97,13 @@ export function assessZones(zones, runs) {
     const reasons = []; let level = 0;
     const add = (l, kind, text) => { level = Math.max(level, l); reasons.push({ level: l, kind, text }); };
     if (!learning && !outage) {
-      if (!blind && drop(hi.now, hi.value)) add(hi.now < hi.value * 0.2 ? 3 : 2, 'drop', `טיסות חולפות ירדו ב-${-pct(hi.now, hi.value)}% מהרגיל לשעה זו`);
-      if (drop(gate.now, gate.value)) add(gate.now < gate.value * 0.2 ? 3 : 2, 'drop', `כניסות ויציאות בגבולות ירדו ב-${-pct(gate.now, gate.value)}%`);
-      if (!blind && surge(hi.now, hi.value)) add(1, 'surge', `עומס חריג: ${hi.now.toFixed(0)} טיסות חולפות לעומת ${hi.value.toFixed(0)} בדרך כלל`);
-      if (surge(mil.now, mil.value) || (mil.now >= 6 && mil.value < 2)) add(1, 'mil', `פעילות צבאית גלויה מעל הרגיל: ${mil.now.toFixed(0)} מטוסים`);
+      // מטוסים ממשיכים להיכנס ולצאת בגבולות כרגיל, אבל לא נראים בפנים: מקלטים נפלו, לא השמיים
+      const deaf = !blind && drop(hi) && gate.value >= 5 && gate.now >= gate.value * 0.75;
+      if (deaf) add(0, 'coverage', 'ירידה בקליטה: התנועה בגבולות רגילה, ולכן סביר שמקלטים נפלו ולא שהשמיים התרוקנו');
+      else if (!blind && drop(hi)) add(hi.now < hi.value * 0.2 ? 3 : 2, 'drop', `טיסות חולפות ירדו ב-${-pct(hi.now, hi.value)}% מהרגיל לשעה זו`);
+      if (drop(gate)) add(gate.now < gate.value * 0.2 ? 3 : 2, 'drop', `כניסות ויציאות בגבולות ירדו ב-${-pct(gate.now, gate.value)}%`);
+      if (!blind && surge(hi)) add(1, 'surge', `עומס חריג: ${hi.now.toFixed(0)} טיסות חולפות לעומת ${hi.value.toFixed(0)} בדרך כלל`);
+      if (surge(mil)) add(1, 'mil', `פעילות צבאית גלויה מעל הרגיל: ${mil.now.toFixed(0)} מטוסים`);
     } else if (learning && !outage) {
       // לפני שיש קו בסיס יומי: רק נפילה חדה מול השעות האחרונות
       const prev = runs.filter(r => now - r[0] > 45 * MIN && now - r[0] <= 4 * HOUR);
