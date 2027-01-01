@@ -26,10 +26,11 @@ export function initMil(x) {
     draw();
   }
   function draw() {
+    if (D.src !== src('bases')) { D.src = src('bases'); D.drawn = ''; }
     if (!src('bases')) return; const on = live(), vis = (id, v) => map.setLayoutProperty(id, 'visibility', v ? 'visible' : 'none');
     for (const [id, k] of [['bases', 'bases'], ['hunt', 'bases'], ['cover', 'cover'], ['quakes', 'quakes'], ['sats', 'sats'], ['sats-t', 'sats']]) vis(id, on && L[k]);
-    if (D.ix) { const now = Date.now(), act = new Set((D.M?.visits || []).filter(v => now - v[0] < DAY).map(v => v[1])); src('bases').setData(fc(D.ix.list.map(b => ({ type: 'Feature', geometry: { type: 'Point', coordinates: [b[6], b[5]] }, properties: { id: b[0], n: baseName(b), on: +act.has(b[0]), k: (act.has(b[0]) ? 0 : 10000) - b[7] } })))); }
-    src('hunt').setData(fc((D.now?.loit || []).map(l => ({ type: 'Feature', geometry: { type: 'Point', coordinates: [l.lon, l.lat] }, properties: { km: Math.max(12, l.wide / 2), hex: l.hex } }))));
+    if (D.ix) { const now = Date.now(), act = new Set((D.M?.visits || []).filter(v => now - v[0] < DAY).map(v => v[1])), k = [...act].sort().join() + D.ix.list.length; if (k !== D.drawn) { D.drawn = k; src('bases').setData(fc(D.ix.list.map(b => ({ type: 'Feature', geometry: { type: 'Point', coordinates: [b[6], b[5]] }, properties: { id: b[0], n: baseName(b), on: +act.has(b[0]), k: (act.has(b[0]) ? 0 : 10000) - b[7] } })))); } }
+    const hk = (D.now?.loit || []).map(l => l.hex + l.lat.toFixed(2)).join(); if (hk !== D.hunt) src('hunt').setData(fc((D.now?.loit || []).map(l => ({ type: 'Feature', geometry: { type: 'Point', coordinates: [l.lon, l.lat] }, properties: { km: Math.max(12, l.wide / 2), hex: l.hex } })))); D.hunt = hk;
     if (L.quakes && D.X?.quakes) src('quakes').setData(fc(D.X.quakes.map((q, i) => ({ type: 'Feature', geometry: { type: 'Point', coordinates: [q[3], q[2]] }, properties: { m: q[1], i } }))));
     if (L.cover) cover();
     if (L.sats) sats();

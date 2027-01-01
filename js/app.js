@@ -213,7 +213,7 @@ function passes(p, skipKind) {
   return !F.q || (iata && iata.includes(p.cs)) || F.q.split(/\s+/).every(w => `${p.cs} ${p.reg} ${p.hex} ${p.type} ${p.desc} ${p.country} ${KINDS[p.kind]} ${ROLES[role(p)] || ''} ${p.sq}`.toLowerCase().includes(w));
 }
 let shown = [], iata = null, order = { sig: '', ids: [] };
-const feature = (p, q) => { const lv = maxLevel(p.hex), sel = p.hex === S.sel, k = role(p) || p.kind, hi = p.ground || !(p.alt > 500) ? 0 : 3 + Math.min(40, p.alt / 1000) * .5, a = (p.trk ?? 0) * Math.PI / 180; return { type: 'Feature', geometry: { type: 'Point', coordinates: [q.lon, q.lat] }, properties: { hex: p.hex, i: k + '-' + look(p), c: p.kind === 'mil' ? COL.mil : isIsr(p) ? COL.isr : COL.other, ...(hi && { sh: k + '-shade', so: [hi * (Math.cos(a) + Math.sin(a)), hi * (Math.cos(a) - Math.sin(a))], sa: .5 - Math.min(40, p.alt / 1000) * .008 }), h: p.ground || p.alt === null ? '' : `\n${(p.alt * .0003048).toFixed(1)} ק"מ`, r: p.trk ?? 0, l: (q.est ? '≈ ' : '') + (p.cs || p.reg || p.hex), s: bulk(p) * (sel ? 1.45 : p.ground ? .75 : 1), z: sel ? 9 : lv * 2 + (look(p) !== 'other'), o: p.ghost ? .35 : L.focus && lv < 2 && !sel ? .16 : sel ? 1 : q.old ? .34 : q.est ? .64 : p.ground ? .6 : 1, sel: +sel } }; };
+const feature = (p, q) => { const lv = maxLevel(p.hex), sel = p.hex === S.sel, k = role(p) || p.kind, hi = map.getZoom() < 5.8 || p.ground || !(p.alt > 500) ? 0 : 3 + Math.min(40, p.alt / 1000) * .5, a = (p.trk ?? 0) * Math.PI / 180; return { type: 'Feature', geometry: { type: 'Point', coordinates: [q.lon, q.lat] }, properties: { hex: p.hex, i: k + '-' + look(p), c: p.kind === 'mil' ? COL.mil : isIsr(p) ? COL.isr : COL.other, ...(hi && { sh: k + '-shade', so: [hi * (Math.cos(a) + Math.sin(a)), hi * (Math.cos(a) - Math.sin(a))], sa: .5 - Math.min(40, p.alt / 1000) * .008 }), h: p.ground || p.alt === null ? '' : `\n${(p.alt * .0003048).toFixed(1)} ק"מ`, r: p.trk ?? 0, l: (q.est ? '≈ ' : '') + (p.cs || p.reg || p.hex), s: bulk(p) * (sel ? 1.45 : p.ground ? .75 : 1), z: sel ? 9 : lv * 2 + (look(p) !== 'other'), o: p.ghost ? .35 : L.focus && lv < 2 && !sel ? .16 : sel ? 1 : q.old ? .34 : q.est ? .64 : p.ground ? .6 : 1, sel: +sel } }; };
 const calm = matchMedia('(prefers-reduced-motion: reduce)'), move = mover(calm.matches ? 1 : undefined);
 let inView = 0, camAt = 0, drawnAt = 0, glide = 0; const filled = {}, fill = (id, list) => { if (list.length || filled[id]) src(id).setData(fc(list)); filled[id] = list.length; };
 /** מצייר את המטוסים במיקומם ברגע זה. רק מה שבתוך המסך וסביבו, ולכן אפשר לצייר לעיתים קרובות */
@@ -225,13 +225,13 @@ function drawPlanes() {
     const q = sim ? { lat: p.lat, lon: p.lon } : move.at(p, now), f = feature(p, q), lv = maxLevel(p.hex); out.push(f); if (sel) me = [p, q];
     const hot = !!p.em || /^7[567]00$/.test(p.sq || ''); if (sel || lv >= 2 || hot) rings.push({ type: 'Feature', geometry: f.geometry, properties: { sos: +hot, c: lv >= 2 ? COL.changed : COL.other } });
   }
-  inView = out.length; drawnAt = now; glide = move.take(); src('planes').setData(fc(out)); fill('rings', rings);
+  inView = out.length; drawnAt = now; glide = move.take(); src('planes').setData(fc(out)); fill('rings', rings); hotNow = rings.some(r => r.properties.sos);
   // הקטע מהקליטה האחרונה ועד המיקום המוערך, מקווקו
   fill('lead', me && !sim ? [{ type: 'Feature', properties: { c: me[0].kind === 'mil' ? COL.mil : isIsr(me[0]) ? COL.isr : COL.other }, geometry: { type: 'LineString', coordinates: [[me[0].lon, me[0].lat], [unwrap(me[0].lon, me[1].lon), me[1].lat]] } }] : []);
   if (S.follow && me && (sim || now - camAt > 950) && !map.isZooming?.()) { camAt = now; const to = sim ? me[1] : predict(me[0], now + 1000); map.easeTo({ center: [to.lon, to.lat], duration: sim ? 240 : 1000, easing: t => t, padding: followPad() }); }
 }
 // חירום (7500, 7600, 7700): טבעת אדומה מהבהבת, פחות מפעם בשנייה. עם תנועה מופחתת היא קבועה
-let blink = true; setInterval(() => { if (!calm.matches && !document.hidden && filled.rings && map.getLayer?.('sos')) map.setPaintProperty('sos', 'circle-stroke-opacity', (blink = !blink) ? 1 : .15); }, 700);
+let blink = true, hotNow = false; setInterval(() => { if (!calm.matches && !document.hidden && hotNow && map.getLayer?.('sos')) map.setPaintProperty('sos', 'circle-stroke-opacity', (blink = !blink) ? 1 : .15); }, 700);
 /** לולאת הציור: מהירה כשמתקרבים, איטית כשרחוקים, ועוצרת כשהלשונית מוסתרת */
 function animate() {
   if (S.mode !== 'sim' && !document.hidden) drawPlanes();

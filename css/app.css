@@ -127,3 +127,9 @@ body.open{--pw:360px}#map{inset:var(--top) var(--pw) 0 0}
 #replay{position:absolute;bottom:20px;left:50%;transform:translateX(-50%);z-index:5;background:var(--sand);color:#1c1503;border-radius:8px;padding:8px 12px;display:flex;gap:10px;align-items:center;font-size:.875rem;width:min(760px,94vw)}#replay input{flex:1;min-width:90px;accent-color:#2a2410;padding:0;background:none;border:0;direction:ltr}#replay button{background:#2a2410;color:var(--sand);border:0;border-radius:6px;padding:8px 12px;min-height:40px}#rp-t{min-width:190px}
 @media(max-width:800px){#lg-b{display:block}#layers{max-width:none}.tabs .wide{display:none}.tabs .slim{display:inline}body.lg #legend{display:grid;position:absolute;right:8px;left:8px;bottom:64px;max-width:none;z-index:4}#replay{bottom:64px;flex-wrap:wrap}#replay input{flex-basis:100%;order:5;min-height:32px}#rp-t{flex:1;min-width:0}}
 @media(max-width:1000px) and (orientation:landscape) and (max-height:500px){#lg-b{display:block}body.lg #legend{display:grid;bottom:8px;z-index:4}.tabs .wide{display:none}.tabs .slim{display:inline}}
+/* חמש לשוניות: כשאין מקום, הן נגללות לרוחב ולא פורצות את הדף */
+.tabs{overflow-x:auto;scrollbar-width:none}.tabs button{flex-shrink:0}
+@media(min-width:801px){#nav{max-width:calc(100vw - 350px)}}
+@media(max-width:1000px) and (orientation:landscape) and (max-height:500px){#nav{max-width:calc(100vw - 350px)}#bar{overflow:hidden}}
+@media(max-width:800px) and (orientation:portrait){.tabs button{flex-shrink:1;min-width:0}}
+@media(max-width:1000px) and (orientation:landscape) and (max-height:500px){#layers{max-width:calc(100vw - 16px)}}
