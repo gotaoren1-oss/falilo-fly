@@ -153,7 +153,7 @@ test('צלליות: תפקיד צבאי, גודל וחירום', async ({ page }
   expect(r).toEqual({ r: ['fighter', 'tanker', 'isr', 'lift', 'drone', 'heli', ''], b: true, i: true, sos: true });
 });
 test('בלי רשת: האתר נפתח שוב מהעותק השמור', async ({ browser, browserName }) => {
-  test.skip(browserName !== 'chromium', 'ניתוק רשת מלא עם service worker נתמך בבדיקות רק ב-Chromium'); const c = await browser.newContext({ serviceWorkers: 'allow', baseURL: 'http://localhost:8080' }), page = await c.newPage(); await page.goto('/'); await page.evaluate(() => navigator.serviceWorker.ready); await page.waitForTimeout(3000); await page.reload(); await c.setOffline(true); await page.reload(); await expect(page.locator('#status')).toBeAttached(); await page.evaluate(() => window.closeIntro?.()); await expect(page.locator('#notice')).toContainText(/אין חיבור|לא עונה|לא נטען/, { timeout: 90000 }); await c.close();
+  test.skip(browserName !== 'chromium', 'ניתוק רשת מלא עם service worker נתמך בבדיקות רק ב-Chromium'); const c = await browser.newContext({ serviceWorkers: 'allow', baseURL: 'http://localhost:8080' }), page = await c.newPage(); await page.goto('/'); await page.evaluate(() => navigator.serviceWorker.ready); await page.waitForTimeout(6000); await page.reload(); await c.setOffline(true); await page.reload(); await expect(page.locator('#status')).toBeAttached(); await page.evaluate(() => window.closeIntro?.()); await expect(page.locator('#notice')).toContainText(/אין חיבור|לא עונה|לא נטען/, { timeout: 90000 }); await c.close();
 });
 test('תמונת מטוס: צלם, רישיון וקישור, ומצב ברור כשאין', async ({ page }) => {
   await open(page); let give = true; await page.route('https://upload.wikimedia.org/**', r => r.fulfill({ path: 'img/icon-192.png' }));

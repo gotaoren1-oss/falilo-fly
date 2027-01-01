@@ -733,4 +733,5 @@ window.introReady?.();
 animate();
 setInterval(() => { if (S.mode !== 'sim' && !document.hidden) loadSnapshot(); }, 60e3);
 setInterval(status, 5000); addEventListener('resize', () => { status(); map.setMinZoom?.(minZoom()); });
-if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});
+// נרשם רק אחרי שהאתר נטען, כדי שלא יתחרה על הרשת בטעינה הראשונה
+if ('serviceWorker' in navigator && location.protocol !== 'file:') setTimeout(() => navigator.serviceWorker.register('sw.js').catch(() => {}), 12e3);
