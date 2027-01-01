@@ -472,7 +472,7 @@ const KMH = 1.852, M = .3048;
 async function freePhoto(reg) {
   const ask = async q => {
     const u = 'https://commons.wikimedia.org/w/api.php?' + new URLSearchParams({ action: 'query', generator: 'search', gsrsearch: q + ' filetype:bitmap', gsrnamespace: 6, gsrlimit: 3, prop: 'imageinfo', iiprop: 'url|extmetadata', iiurlwidth: 480, iiextmetadatafilter: 'Artist|LicenseShortName', format: 'json', formatversion: 2, origin: '*' });
-    for (let i = 0; i < 2; i++) { const r = await fetch(u); if (r.ok) return (await r.json()).query?.pages || []; if (r.status !== 429) break; await sleep(6000); } throw 0;
+    for (let i = 0; i < 2; i++) { const r = await fetch(u).catch(() => ({ status: 429 })); if (r.ok) return (await r.json()).query?.pages || []; if (r.status !== 429) break; if (!i) await sleep(11e3); } throw 0; // עומס אצלם חוזר בלי הרשאת קריאה, ולכן נראה כמו ניתוק
   };
   const plain = h => new DOMParser().parseFromString(h || '', 'text/html').body.textContent.trim().slice(0, 60);
   for (const q of [`intitle:"${reg}"`, `"${reg}" aircraft`]) { const f = (await ask(q)).sort((a, b) => a.index - b.index)[0]?.imageinfo?.[0]; if (f?.thumburl) return { src: f.thumburl, link: f.descriptionurl, by: plain(f.extmetadata?.Artist?.value) || 'לא צוין', lic: plain(f.extmetadata?.LicenseShortName?.value) }; }
