@@ -397,8 +397,8 @@ function status() {
 const selected = () => S.planes.get(S.sel);
 function select(hex, fly) {
   if (hex !== S.sel) S.follow = false; if (hex) S.axisSel = null; S.sel = hex; const p = selected();
-  if (p && fly) map.easeTo({ center: [p.lon, p.lat], zoom: Math.max(map.getZoom(), 6), padding: innerWidth <= 800 ? { bottom: innerHeight * .4 } : {} });
-  renderPlanes(); card(); if (p && !fly) keepVisible(p); if (p) { loadRoute(p); loadTrace(p); if (innerWidth <= 800) closePanel(); } nav(!!hex); if (p) say(`נבחר ${p.cs || p.reg || p.hex}`);
+  if (p && fly) map.easeTo({ center: [p.lon, p.lat], zoom: Math.max(map.getZoom(), 6), padding: followPad() });
+  renderPlanes(); card(); if (p && !fly) keepVisible(p); if (p) { loadRoute(p); loadTrace(p); if (innerWidth < 1200) closePanel(); } nav(!!hex); if (p) say(`נבחר ${p.cs || p.reg || p.hex}`);
 }
 async function loadRoute(p) {
   if (S.mode === 'sim' || !/^[A-Z]{2,3}\d/i.test(p.cs) || p.kind === 'mil' || S.route.has(p.cs)) return;
@@ -468,18 +468,27 @@ function whyHtml(p) {
 }
 const tgLink = (kind, v) => `https://t.me/${encodeURIComponent(S.bot)}?start=${kind}_${encodeURIComponent(v)}`;
 const KMH = 1.852, M = .3048;
-/* תמונת המטוס מ-planespotters.net, עם קרדיט לצלם וקישור כנדרש. האלמנט נשמר כדי שלא יהבהב בכל עדכון */
+/* תמונת המטוס מוויקישיתוף: תמונות ברישיון חופשי, עם שם הצלם, הרישיון וקישור. האלמנט נשמר כדי שלא יהבהב בכל עדכון */
+async function freePhoto(reg) {
+  const ask = async q => {
+    const u = 'https://commons.wikimedia.org/w/api.php?' + new URLSearchParams({ action: 'query', generator: 'search', gsrsearch: q + ' filetype:bitmap', gsrnamespace: 6, gsrlimit: 3, prop: 'imageinfo', iiprop: 'url|extmetadata', iiurlwidth: 480, iiextmetadatafilter: 'Artist|LicenseShortName', format: 'json', formatversion: 2, origin: '*' });
+    for (let i = 0; i < 2; i++) { const r = await fetch(u); if (r.ok) return (await r.json()).query?.pages || []; if (r.status !== 429) break; await sleep(6000); } throw 0;
+  };
+  const plain = h => new DOMParser().parseFromString(h || '', 'text/html').body.textContent.trim().slice(0, 60);
+  for (const q of [`intitle:"${reg}"`, `"${reg}" aircraft`]) { const f = (await ask(q)).sort((a, b) => a.index - b.index)[0]?.imageinfo?.[0]; if (f?.thumburl) return { src: f.thumburl, link: f.descriptionurl, by: plain(f.extmetadata?.Artist?.value) || 'לא צוין', lic: plain(f.extmetadata?.LicenseShortName?.value) }; }
+  return null;
+}
 const photos = new Map();
 function photo(p) {
   if (S.mode === 'sim' || !/^[0-9a-f]{6}$/.test(p.hex)) return null; if (photos.has(p.hex)) return photos.get(p.hex);
   const el = document.createElement('figure'); el.innerHTML = '<div class="ph">טוען תמונה</div>'; photos.set(p.hex, el);
   (async () => {
     const none = t => (el.innerHTML = `<div class="ph small">${t}</div>`);
+    const look = p.reg ? ` <a href="https://www.planespotters.net/search?q=${encodeURIComponent(p.reg)}" target="_blank" rel="noopener">חיפוש באתר תמונות</a>` : '';
     try {
-      if (!proxyUrl()) return none('תמונות דורשות מתווך לנתונים חיים');
-      const r = await fetch(proxyUrl() + '/photo/' + p.hex); if (!r.ok) throw 0; const f = (await r.json()).photos?.[0]; if (!f) return none('אין תמונה של המטוס הזה');
-      const src = f.thumbnail_large?.src || f.thumbnail?.src, site = /^https:\/\/(?:www\.)?(planespotters\.net|airport-data\.com)\//.exec(f.link)?.[1]; if (!/^https:\/\//.test(src) || !site) return none('אין תמונה של המטוס הזה');
-      el.innerHTML = `<a href="${esc(f.link)}" target="_blank" rel="noopener"><img src="${esc(src)}" alt="תמונה של ${esc(p.reg || p.hex)}"></a><figcaption>צילום: <bdi>${esc(f.photographer)}</bdi>, ${site}</figcaption>`;
+      const f = /^[A-Za-z0-9-]{3,10}$/.test(p.reg) && await freePhoto(p.reg); if (!f) return none('אין תמונה חופשית של המטוס הזה.' + look);
+      if (![f.src, f.link].every(x => /^https:\/\/(upload|commons)\.wikimedia\.org\//.test(x))) return none('אין תמונה חופשית של המטוס הזה.' + look);
+      el.innerHTML = `<a href="${esc(f.link)}" target="_blank" rel="noopener"><img src="${esc(f.src)}" alt="תמונה של ${esc(p.reg)}"></a><figcaption>צילום: <bdi>${esc(f.by)}</bdi>${f.lic ? `, <bdi>${esc(f.lic)}</bdi>` : ''}, ויקישיתוף</figcaption>`;
       el.querySelector('img').onerror = () => none('התמונה לא נטענה');
     } catch { none('התמונה לא זמינה כרגע'); setTimeout(() => photos.delete(p.hex), 120e3); }
   })();
@@ -675,7 +684,8 @@ async function fromHash() {
 }
 addEventListener('popstate', fromHash);
 const tabs = $$('.tabs [role=tab]'), NAMES = { planes: 'חיפוש וסינון', air: 'מרחב אווירי', risk: 'לאן לטוס', log: 'אירועים ומעקבים' };
-const show = t => { $('#panel').hidden = !t; document.body.classList.toggle('open', !!t); if (t) { $('#ptitle').textContent = NAMES[t.id.slice(4)]; if (innerWidth <= 800 && (S.sel || S.axisSel !== null)) { S.axisSel = null; S.sel = null; S.follow = false; $('#card').hidden = true; } } tabs.forEach((b, i) => { const on = b === t; b.setAttribute('aria-selected', on); b.tabIndex = on || (!t && !i) ? 0 : -1; $('#' + b.getAttribute('aria-controls')).hidden = !on; }); renderPlanes(); };
+// סגירת החיפוש מנקה את הטקסט, כדי שהמפה לא תישאר מסוננת בלי שרואים למה
+const show = t => { if (!t && F.q) { $('#q').value = F.q = ''; iata = null; } $('#panel').hidden = !t; document.body.classList.toggle('open', !!t); if (t) { $('#ptitle').textContent = NAMES[t.id.slice(4)]; if (innerWidth <= 800 && (S.sel || S.axisSel !== null)) { S.axisSel = null; S.sel = null; S.follow = false; $('#card').hidden = true; } } tabs.forEach((b, i) => { const on = b === t; b.setAttribute('aria-selected', on); b.tabIndex = on || (!t && !i) ? 0 : -1; $('#' + b.getAttribute('aria-controls')).hidden = !on; }); renderPlanes(); };
 const closePanel = () => { if (!$('#panel').hidden) show(null); };
 tabs.forEach((b, i) => { b.onclick = () => { show(b.getAttribute('aria-selected') === 'true' ? null : b); nav(true); if (b.id === 'tab-planes' && !$('#panel').hidden && innerWidth > 800) $('#q').focus(); }; b.onkeydown = e => { const d = { ArrowLeft: 1, ArrowRight: -1 }[e.key]; if (d) { const n = tabs[(i + d + tabs.length) % tabs.length]; show(n); n.focus(); } }; });
 $('#pclose').onclick = () => { show(null); nav(true); };

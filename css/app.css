@@ -109,3 +109,8 @@ body.open{--pw:360px}#map{inset:var(--top) var(--pw) 0 0}
 /* זום: כפתורים גדולים בכל מכשיר */
 #map{background:#07121f}.maplibregl-ctrl-group button{width:44px!important;height:44px!important}.maplibregl-ctrl-group button .maplibregl-ctrl-icon{background-size:26px}
 @media(max-width:800px){.maplibregl-ctrl-group{margin:0 0 10px 10px!important}body:has(#card:not([hidden])) .maplibregl-ctrl-bottom-left,body.open .maplibregl-ctrl-bottom-left{display:none}}
+/* ב-Chromium, כרטיס אטום לגמרי ונגלל גרם לדילוג על ציור חלק מהמפה שמתחתיו. שקיפות זעירה מונעת את זה */
+#card,#layers,#panel{opacity:.999}
+/* כרטיס פתוח במסך רחב: כפתורי הזום זזים לצידו ולא מוסתרים. טלפון שוכב: אין מקום למקרא */
+@media(min-width:801px){body:has(#card:not([hidden])) .maplibregl-ctrl-group{transform:translateX(336px)}}
+@media(max-width:1000px) and (orientation:landscape) and (max-height:500px){#legend{display:none}}

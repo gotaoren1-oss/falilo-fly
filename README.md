@@ -139,6 +139,6 @@ GitHub מכבה הרצות מתוזמנות במאגר ציבורי אחרי 60 
 
 ## מקורות ורישיונות
 
-נתוני טיסה: [adsb.fi](https://adsb.fi) (שימוש אישי ולא מסחרי, חובת קרדיט) ו-[adsb.lol](https://adsb.lol) (ODbL). אזהרות: U.S. Department of State, GOV.UK (Open Government Licence), EASA. מזג אוויר: AviationWeather.gov. נתיבים: [adsbdb](https://www.adsbdb.com). תמונות: [planespotters.net](https://www.planespotters.net), עם קרדיט לצלם. מפה: [OpenFreeMap](https://openfreemap.org), © OpenMapTiles, © OpenStreetMap. גבולות: Natural Earth. ספריית מפה: MapLibre GL JS.
+נתוני טיסה: [adsb.fi](https://adsb.fi) (שימוש אישי ולא מסחרי, חובת קרדיט) ו-[adsb.lol](https://adsb.lol) (ODbL). אזהרות: U.S. Department of State, GOV.UK (Open Government Licence), EASA. מזג אוויר: AviationWeather.gov. נתיבים: [adsbdb](https://www.adsbdb.com). תמונות: [ויקישיתוף (commons.wikimedia.org)](https://www.ויקישיתוף (commons.wikimedia.org)), עם קרדיט לצלם. מפה: [OpenFreeMap](https://openfreemap.org), © OpenMapTiles, © OpenStreetMap. גבולות: Natural Earth. ספריית מפה: MapLibre GL JS.
 
 </div>
