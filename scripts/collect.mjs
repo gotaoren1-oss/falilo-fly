@@ -13,14 +13,20 @@ import { measure, assessZones, inspect, blockKey, compareRoutes, mergeRoutes, re
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 // מרכזי מעגלים ברדיוס 250 מייל. אפשר להוסיף או להחליף אזורים כאן.
 const AREAS = [[32, 36], [33.5, 43.5], [34.5, 49.5], [30.5, 54], [34, 59], [25, 53], [25.5, 44], [27.5, 32], [39, 37], [41, 46], [40.5, 57], [31, 66], [21, 57]];
-// שאר העולם: לתצוגה בלבד. נשמר בקובץ נפרד ולא משפיע על הניתוח. קצב הפניות מתחת למגבלה של המקור (אחת לשנייה)
-const box = (la0, la1, lo0, lo1) => { const o = []; for (let la = la0; la <= la1; la += 6) for (let lo = lo0, st = 6 / Math.cos(la * Math.PI / 180); lo <= lo1; lo += st) o.push([la, +lo.toFixed(1)]); return o; };
-const WORLD = [...box(38, 62, -8, 40), ...box(27, 51, -122, -68), ...box(20, 26, -106, -78), ...box(10, 28, 70, 90), ...box(1, 19, 98, 122), ...box(24, 42, 104, 142), ...box(-36, -24, 138, 153), ...box(-30, -6, -60, -38), ...box(-34, -26, 20, 32), [-32, 116], [6, 3], [9, 39], [-1, 37], [34, -6], [36, 5], [36, 10], [51, 71], [43, 77], [56, 61], [55, 83], [64, -20], [5, -74], [-12, -77], [-33, -70], [9, -80], [21, -157], [61, -150], [-37, 175]];
-// העולם מחולק ל-6 פרוסות, ובכל מחזור נאספת אחת. כך הכול מתעדכן פעם בשעה, בלי להעמיס ובלי ריצה ארוכה
+// שאר העולם: לתצוגה בלבד. נשמר בקובץ נפרד ולא משפיע על הניתוח.
+// כל כדור הארץ מחולק לתאים. תא עמוס נבדק בכל מחזור, תא דליל פחות, ותא ריק פעם ב-6 שעות, למקרה שנפתחה בו קליטה
+export const CELLS = []; for (let la = -54; la <= 72; la += 6) { const k = Math.ceil(360 / (6 / Math.cos(la * Math.PI / 180))); for (let i = 0; i < k; i++) CELLS.push([la, +(-180 + 360 * (i + .5) / k).toFixed(1)]); }
+/** כל כמה דקות לחזור לתא, לפי מספר המטוסים שנראו בו */
+const every = n => (n === undefined ? 60 : n >= 5 ? 9 : n >= 2 ? 18 : n >= 1 ? 20 : 360);
+/** התאים הבאים בתור: קודם התאים העמוסים, מהישן לחדש, ואחריהם כל השאר. מינימום 12 מקומות לשאר, כדי שאף אזור לא יישכח */
+export function nextCells(state, now, max) {
+  const due = CELLS.map(c => { const x = state[c.join()] || {}; return { c, n: x.n, w: (now - (x.t || 0)) / 60e3 / every(x.n) }; }).filter(x => x.w >= 1), busy = due.filter(x => x.n >= 5).sort((a, b) => b.w - a.w), other = due.filter(x => !(x.n >= 5)).sort((a, b) => (b.n > 0) - (a.n > 0) || b.w - a.w), few = Math.min(12, other.length);
+  const a = busy.slice(0, max - few); return [...a, ...other.slice(0, max - a.length)].map(x => x.c);
+}
 const UA = { 'User-Agent': 'skywatch-map/1.0 (personal, non-commercial)' };
-const SLICES = 6, VERSION_DATA = 1;
+const VERSION_DATA = 1, PER_RUN = 95, GAP = 1250; // בקשה אחת לכל היותר ב-1.25 שניות. המגבלה של adsb.fi היא אחת בשנייה
 // תקציב יומי. adsb.fi: אין מכסה יומית מפורסמת, רק קצב, ולכן זו תקרה שלנו. adsb.lol: 500 לכל IP, 1,000 עם מפתח
-const CAPS = { 'adsb.fi': 8000, 'adsb.lol': process.env.ADSBLOL_KEY ? 1000 : 500 }, ENV = { ADSBLOL_KEY: process.env.ADSBLOL_KEY };
+const CAPS = { 'adsb.fi': 32000, 'adsb.lol': process.env.ADSBLOL_KEY ? 1000 : 500 }, ENV = { ADSBLOL_KEY: process.env.ADSBLOL_KEY };
 const KEEP = 28 * 86400e3, HOUR = 3600e3, sleep = ms => new Promise(r => setTimeout(r, ms));
 
 const BACKED = ['history.json', 'routes.json', 'grid.json'];
@@ -121,18 +127,21 @@ export async function collect(dir) {
   book.h.t = now; book.h.cycles = [...book.h.cycles.filter(t => now - t < 7 * 86400e3), now]; book.h.failedAreas = failed; book.h.seconds = Math.round((Date.now() - t0) / 1000); await book.save();
   return { planes: list.length, failed, runs: hist.runs.length, worldMilitary: mil, sigmets: wx.items.length, checkedRoutes: cmp.checked, offRoute: cmp.dev.size, countries: Object.keys(risk.countries).length, errors: risk.errors, alerts: a.zones.filter(z => z.level).map(z => z.id) };
 }
-/** פרוסה אחת מתוך 6. כל פרוסה נשמרת עם הזמן שלה */
-export async function collectWorld(dir) {
-  const io = files(dir), book = await healthBook(io), have = new Set((await io.load('live.json', { planes: [] })).planes.map(r => r[0]));
-  const w = { slices: await io.load('world-slices.json', {}) }, now = Date.now();
-  const n = [...Array(SLICES).keys()].sort((a, b) => (w.slices[a]?.t || 0) - (w.slices[b]?.t || 0))[0], got = new Map(); let bad = 0; // תמיד הפרוסה הישנה ביותר
-  for (const p of WORLD.filter((_, i) => i % SLICES === n)) {
-    const r = await ask(p, book); if (r) { for (const x of r.ac) { const q = normalize(x); if (q && !q.ground && Date.now() - q.t < 90e3) got.set(q.hex, q); } await sleep(1600); } else { if (++bad > 2) break; await sleep(32e3); }
+/** מנה אחת של תאים מכל העולם. כל מחזור מריץ שתי מנות, ומפרסם אחרי כל אחת */
+export async function collectWorld(dir, max = PER_RUN) {
+  const io = files(dir), book = await healthBook(io), t0 = Date.now(), have = new Set((await io.load('live.json', { planes: [] })).planes.map(r => r[0]));
+  const seed = JSON.parse(await readFile(path.join(ROOT, 'data/cells-seed.json'), 'utf8').catch(() => '{}')), cells = await io.load('world-cells.json', Object.fromEntries(Object.entries(seed).map(([k, n]) => [k, { t: 0, n }])));
+  const all = new Map((await io.load('world-planes.json', { planes: [] })).planes.map(r => [r[0], r])), list = nextCells(cells, t0, max); let bad = 0, done = 0;
+  for (const c of list) {
+    if (Date.now() - t0 > 170e3) break; const t = Date.now(), r = await ask(c, book);
+    if (!r) { if (++bad > 2) break; await sleep(32e3); continue; }
+    let n = 0; for (const x of r.ac) { const q = normalize(x); if (!q || q.ground || Date.now() - q.t > 90e3) continue; n++; const old = all.get(q.hex); if (!old || old[19] < q.t) { q.desc = ''; all.set(q.hex, pack(q)); } }
+    const k = c.join(); cells[k] = { t, n: Math.max(n, Math.floor((cells[k]?.n || 0) * .93)) }; done++; await sleep(Math.max(50, GAP - (Date.now() - t))); // ירידה הדרגתית: אזור שמתרוקן בלילה לא נשכח
   }
-  if (got.size) w.slices[n] = { t: Date.now(), planes: [...got.values()].map(p => { p.desc = ''; return pack(p); }) };
-  const all = new Map(); for (const s of Object.values(w.slices).sort((a, b) => a.t - b.t)) if (now - s.t < 100 * 60e3) for (const r of s.planes) if (!have.has(r[0])) all.set(r[0], r);
-  w.t = Date.now(); w.planes = [...all.values()]; await io.save('world-planes.json', { t: w.t, planes: w.planes }); await io.save('world-slices.json', w.slices); await book.save();
-  return { slice: n, got: got.size, world: w.planes.length, bad };
+  const now = Date.now(), planes = [...all.values()].filter(r => now - r[19] < 25 * 60e3 && !have.has(r[0]));
+  await io.save('world-planes.json', { t: now, planes }); await io.save('world-cells.json', cells);
+  book.h.world = { t: now, planes: planes.length, fresh: planes.filter(r => now - r[19] < 12 * 60e3).length, cells: Object.values(cells).filter(x => x.n > 0).length, done, bad }; await book.save();
+  return { asked: list.length, done, bad, world: planes.length, fresh: book.h.world.fresh, seconds: Math.round((now - t0) / 1000) };
 }
 /** אחרי 48 שעות שומרים ממוצע שעתי בלבד */
 export function compact(runs, now) {

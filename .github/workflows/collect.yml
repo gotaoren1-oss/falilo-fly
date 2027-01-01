@@ -22,12 +22,19 @@ jobs:
             git fetch --depth=1 origin data
             git archive FETCH_HEAD | tar -x -C out
           fi
+      - name: Drop files of older versions
+        run: rm -f out/world-slices.json
       - name: Collect the watched region
         run: node scripts/collect.mjs out
       - name: Publish
         run: sh scripts/publish.sh out
         env: { GITHUB_TOKEN: '${{ github.token }}' }
-      - name: Collect one slice of the world
+      - name: Collect the world, part 1
+        run: node scripts/collect.mjs out world
+      - name: Publish
+        run: sh scripts/publish.sh out
+        env: { GITHUB_TOKEN: '${{ github.token }}' }
+      - name: Collect the world, part 2
         run: node scripts/collect.mjs out world
       - name: Publish
         run: sh scripts/publish.sh out

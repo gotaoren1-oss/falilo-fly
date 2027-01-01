@@ -19,3 +19,4 @@ data/world-planes.json
 data/health.json
 data/world-slices.json
 data/backup-*.json
+data/world-cells.json

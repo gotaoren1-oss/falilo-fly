@@ -454,7 +454,7 @@ function photo(p) {
     const none = t => (el.innerHTML = `<div class="ph small">${t}</div>`);
     try {
       const get = async u => { const r = await fetch(u); if (!r.ok) throw 0; return r.json(); }, direct = 'https://api.planespotters.net/pub/photos/hex/' + p.hex;
-      const j = await get(proxyUrl() ? proxyUrl() + '/photo/' + p.hex : direct), f = j.photos?.[0]; if (!f) return none('אין תמונה של המטוס הזה');
+      const j = await (proxyUrl() ? get(proxyUrl() + '/photo/' + p.hex).catch(() => get(direct)) : get(direct)), f = j.photos?.[0]; if (!f) return none('אין תמונה של המטוס הזה');
       const src = f.thumbnail_large?.src || f.thumbnail?.src; if (!/^https:\/\//.test(src) || !/^https:\/\/www\.planespotters\.net\//.test(f.link)) return none('אין תמונה של המטוס הזה');
       el.innerHTML = `<a href="${esc(f.link)}" target="_blank" rel="noopener"><img src="${esc(src)}" alt="תמונה של ${esc(p.reg || p.hex)}"></a><figcaption>צילום: <bdi>${esc(f.photographer)}</bdi>, planespotters.net</figcaption>`;
       el.querySelector('img').onerror = () => none('התמונה לא נטענה');
@@ -566,7 +566,7 @@ async function liveLoop() {
         S.lastLive = Math.max(S.lastLive || 0, now - ac.stale * 1000); S.liveErr = ac.stale > 60 ? 'המקור החי עמוס, ננסה שוב אוטומטית' : ''; fails = 0;
       } catch (e) { if (my !== gen) return; fails++; if (fails > 1 || e.status === 429) S.liveErr = e.status === 429 ? 'המקור החי עמוס, ננסה שוב אוטומטית' : 'אין חיבור למקור החי'; refresh(); await sleep((e.status === 429 && remote() ? Math.min(60e3, 10e3 * 2 ** (fails - 1)) : Math.min(30e3, 2000 * 2 ** fails)) * (.8 + Math.random() * .4)); /* אקראיות קטנה, כדי שכל הצופים לא יחזרו באותו רגע */ }
       const far = [...W.keys()].filter(h => /^[0-9a-f]{6}$/.test(h) && Date.now() - (S.planes.get(h)?.got || 0) > 60e3).slice(0, 20); if (far.length && !S.liveErr && Date.now() - farAt > 60e3) { farAt = Date.now(); try { const ac = await api('/hex/' + far.join(',')); if (my !== gen) return; for (const a of ac) { const p = normalize(a, ac.at); if (p) { p.got = Date.now(); put(p); flag(p); } } } catch {} }
-      const sp = selected(); if (sp && !S.liveErr && Date.now() - (sp.got || 0) > (remote() && !S.follow ? 45e3 : 20e3)) try { const now = Date.now(), p = (await api('/hex/' + sp.hex)).map(a => normalize(a, now)).find(Boolean); if (my !== gen) return; if (p) { p.got = now; put(p); flag(p); } } catch {}
+      const sp = selected(); if (sp && !S.liveErr && Date.now() - (sp.got || 0) > (S.follow ? 10e3 : 20e3)) try { const now = Date.now(), p = (await api('/hex/' + sp.hex)).map(a => normalize(a, now)).find(Boolean); if (my !== gen) return; if (p) { p.got = now; put(p); flag(p); } } catch {}
       S.ttl = Math.max(75e3, list.length * (many() + 1500) * 1.5 + 30e3); const T = Date.now();
       // מטוס שנעלם מאזור שמתעדכן נמחק. מטוס מחוץ לאזור, או כשהמקור חסום, ממשיך כמשוער
       for (const [h, p] of S.planes) { if (T - p.t > OLD) { S.planes.delete(h); S.flags.delete(h); } else if (!p.snap && T - (p.got || 0) > ttl(p)) { if (!S.liveErr && list.some(([a, o, r]) => dist(a, o, p.lat, p.lon) < r * .9)) { S.planes.delete(h); S.flags.delete(h); } else p.snap = true; } }
@@ -574,7 +574,7 @@ async function liveLoop() {
       compare(); for (const h of S.cmp.dev.keys()) flag(S.planes.get(h));
       S.air = mergeRoutes(assessZones(S.zones, S.runs), S.cmp); renderAir();
       status(); renderPlanes(); renderLog(); checkWatches(); if (S.sel) card(); if (L.gps) drawLayers();
-      await sleep(list.length === 1 ? pace() : many());
+      await sleep(list.length === 1 ? pace() : all ? many() : Math.max(10e3, many())); // במבט עולמי התנועה קטנה מפיקסל, והנתונים מהאיסוף מספיקים
       if (key !== map.getCenter().toString() + map.getZoom()) break;
     }
   }
@@ -664,6 +664,7 @@ function renderHealth() {
   const H = S.health, P = S.proxy, u = proxyUrl(), row = (ok, name, text) => `<li><i class="${ok === true ? 'ok' : ok === false ? 'bad' : ''}">${ok === true ? 'תקין' : ok === false ? 'תקלה' : 'לא ידוע'}</i><b>${name}</b><span>${text}</span></li>`, out = [];
   const age = H ? Math.round((Date.now() - H.t) / 60e3) : null, day = H ? H.cycles.filter(t => Date.now() - t < 86400e3).length : 0;
   out.push(row(H ? age <= 25 : null, 'איסוף אוטומטי', H ? `נתון אחרון ${ago(Date.now() - H.t)}. ${day} מחזורים ב-24 שעות, היעד 130.` : 'אין עדיין דוח מהאוסף.'));
+  if (H?.world) out.push(row(Date.now() - H.world.t < 30 * 60e3, 'כל העולם', `${nf(H.world.planes)} מטוסים, מהם ${nf(H.world.fresh)} נקלטו ב-12 הדקות שלפני האיסוף האחרון, ${ago(Date.now() - H.world.t)}.`));
   out.push(row(!u ? null : P?.version === VERSION ? true : P ? false : null, 'מתווך', !u ? 'לא הוגדר.' : !P ? 'בודק.' : P.version === VERSION ? `גרסה ${VERSION}, זהה למאגר.` : P.version ? `פרוסה גרסה ${esc(P.version)}, ובמאגר ${VERSION}. צריך להדביק את הקובץ החדש.` : `הגרסה הפרוסה לא מזדהה. במאגר: ${VERSION}. צריך להדביק את הקובץ החדש.`));
   if (P?.version) out.push(row(!!P.clock, 'שעון האיסוף', P.clock ? 'המתווך מפעיל את האוסף כל 10 דקות.' : 'חסר סוד GITHUB_TOKEN, ולכן האיסוף תלוי בתזמון של GitHub.'));
   if (S.mode === 'live') out.push(row(!S.liveErr, 'נתון חי', S.liveErr ? esc(S.liveErr) : S.lastLive ? `עודכן ${since(S.lastLive)}${S.src ? `, מקור ${esc(S.src)}` : ''}.` : 'מתחבר.'));

@@ -28,7 +28,7 @@ http.createServer(async (req, res) => {
   } catch { res.writeHead(404); res.end('not found'); }
 }).listen(PORT, '127.0.0.1', () => console.log(`http://localhost:${PORT}`));
 if (process.env.COLLECT !== '0') {
-  const run = () => collect(path.join(ROOT, 'data')).then(r => { collectWorld(path.join(ROOT, 'data')).catch(() => {}); return r; }).then(r => console.log(new Date().toLocaleTimeString(), JSON.stringify(r))).catch(e => console.error('collect:', e.message));
+  const run = () => collect(path.join(ROOT, 'data')).then(r => { collectWorld(path.join(ROOT, 'data'), 190).catch(() => {}); return r; }).then(r => console.log(new Date().toLocaleTimeString(), JSON.stringify(r))).catch(e => console.error('collect:', e.message));
   run(); setInterval(run, 600e3);
 }
 if (env.TELEGRAM_TOKEN) {

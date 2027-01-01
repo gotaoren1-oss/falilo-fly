@@ -70,3 +70,9 @@ test('מקורות: מפתח אישי קודם, סירוב לא חוזר, ותק
   used = 299000; await get('/point/33/35/250'); hosts.length = 0; r = await get('/point/34/35/250'); assert(!hosts.includes('api.flyitalyadsb.com')); assert.notEqual(r.status, 200);
   assert.doesNotMatch(await (await get('/health')).text(), /k_secret/); hosts.length = 0; await get('/point/35/35/250'); assert(!hosts.includes('opendata.adsb.fi'), 'refused source must rest');
 });
+test('עולם: תאים עמוסים בכל מחזור, ריקים לא נשכחים, וכל כדור הארץ מכוסה', async () => {
+  const { nextCells, CELLS } = await import('../scripts/collect.mjs'), { dist } = await import('../js/geo.js'), T = 1e12, st = Object.fromEntries(CELLS.map((c, i) => [c.join(), { t: T - 10 * MIN, n: i < 120 ? 20 : i < 160 ? 1 : 0 }]));
+  const a = nextCells(st, T, 190); assert.equal(a.length, 120); assert(a.every(c => st[c.join()].n === 20)); // ריקים וחלשים עוד לא בתור
+  const b = nextCells(Object.fromEntries(Object.entries(st).map(([k, v]) => [k, { ...v, t: T - 400 * MIN }])), T, 95); assert.equal(b.length, 95); assert.equal(b.filter(c => st[c.join()].n === 20).length, 83);
+  for (let la = -55; la <= 74; la += 7) for (let lo = -180; lo < 180; lo += 7) assert(CELLS.some(c => dist(la, lo, c[0], c[1]) <= 255), `${la},${lo}`);
+});
