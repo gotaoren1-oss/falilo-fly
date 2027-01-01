@@ -4,10 +4,11 @@ import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { lolHeaders } from '../worker/worker.js';
 import { prepZones } from '../js/geo.js';
-import { normalize, pack } from '../js/aircraft.js';
+import { normalize, pack, unpack, role } from '../js/aircraft.js';
 import { isoOf, heOf } from '../js/country.js';
 import { ukLevel } from '../js/risk.js';
 import { parseSigmets } from '../js/explain.js';
+import { baseIndex, visits, countDay, airbridges, formations, vanished, loiter } from '../js/mil.js';
 import { measure, assessZones, inspect, blockKey, compareRoutes, mergeRoutes, recordRoutes, devText } from '../js/detect.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -120,12 +121,34 @@ export async function collect(dir) {
   // מטוסים צבאיים בכל העולם: לתצוגה בלבד, אחרי שחושבו המדדים
   const r = await ask('/mil', book); let mil = 0;
   if (r) for (const x of r.ac) { const p = normalize(x); if (p && !planes.has(p.hex) && Date.now() - p.t < 180e3) { planes.set(p.hex, p); list.push(p); mil++; } }
+  try { await collectMil({ load, save }, list, live, failed, now); } catch (e) { console.error('mil:', e.message); } // הניתוח הצבאי לא עוצר את האיסוף
   await save('live.json', { t: now, src: [...sources], failed, planes: list.map(pack), trails });
   await save('history.json', hist); await save('grid.json', grid); await save('events.json', log);
   // גיבוי יומי של מה שאי אפשר לאסוף מחדש
   if (book.h.backupDay !== new Date(now).toISOString().slice(0, 10)) { await save('backup-history.json', hist); await save('backup-routes.json', routes); await save('backup-grid.json', grid); book.h.backupDay = new Date(now).toISOString().slice(0, 10); }
   book.h.t = now; book.h.cycles = [...book.h.cycles.filter(t => now - t < 7 * 86400e3), now]; book.h.failedAreas = failed; book.h.seconds = Math.round((Date.now() - t0) / 1000); await book.save();
   return { planes: list.length, failed, runs: hist.runs.length, worldMilitary: mil, sigmets: wx.items.length, checkedRoutes: cmp.checked, offRoute: cmp.dev.size, countries: Object.keys(risk.countries).length, errors: risk.errors, alerts: a.zones.filter(z => z.level).map(z => z.id) };
+}
+/** תמונה צבאית: מסלולי 24 שעות (גם לשחזור), ביקורים בבסיסים, דפוסים והצלבות */
+export async function collectMil({ load, save }, list, prevLive, failed, now) {
+  const ix = baseIndex(JSON.parse(await readFile(path.join(ROOT, 'data/bases.json'), 'utf8'))), M = await load('mil.json', { ac: {}, visits: [], days: {}, gone: [] }), seen = new Set(list.map(p => p.hex)), far = (await load('world-planes.json', { planes: [] })).planes.map(unpack).filter(p => p.kind === 'mil' && !seen.has(p.hex) && now - p.t < 14 * 60e3), mil = [...list.filter(p => p.kind === 'mil'), ...far]; // גם מה שהסריקה העולמית מצאה
+  for (const p of mil) { const a = (M.ac[p.hex] ??= { tr: [] }), l = a.tr.at(-1); Object.assign(a, { cs: p.cs || a.cs || '', type: p.type || a.type || '', reg: p.reg || a.reg || '', role: role(p), country: p.country, gs: p.gs && Math.round(p.gs) }); if (!l || p.t - l[0] > 3 * 60e3) a.tr.push([Math.round(p.t), +p.lat.toFixed(3), +p.lon.toFixed(3), p.alt, p.trk === null ? null : Math.round(p.trk)]); }
+  for (const h in M.ac) { M.ac[h].tr = M.ac[h].tr.filter(q => now - q[0] < 24 * HOUR); if (!M.ac[h].tr.length) delete M.ac[h]; }
+  const fresh = visits(mil, ix, M.visits, now); countDay(M.days, fresh, M.visits, now); M.visits = M.visits.filter(v => now - v[0] < 72 * HOUR).slice(-4000);
+  M.bridge = airbridges(M.visits, ix, M.days, now); M.form = formations(mil);
+  M.loit = mil.map(p => { const x = loiter(p, M.ac[p.hex].tr); return x && { hex: p.hex, cs: p.cs || p.reg || p.hex, type: p.type, ...x }; }).filter(Boolean);
+  const gone = failed || !prevLive.t || now - prevLive.t > 15 * 60e3 ? [] : vanished((prevLive.planes || []).map(unpack), list, now); M.gone = [...(M.gone || []).filter(g => now - g.t < 12 * HOUR), ...gone.map(g => ({ t: now, ...g }))].slice(-60);
+  M.t = now; await save('mil.json', M); await cross(load, save, now);
+}
+/** הצלבות: רעידות, אינטרנט, שיגורים, חדשות ולוויינים. כל מקור נשמר עם הזמן שלו, ומקור שנפל לא מוחק את הקודם */
+async function cross(load, save, now) {
+  const X = await load('cross.json', { at: {}, err: {} }), every = async (k, min, f) => { if (now - (X.at[k] || 0) < min * 60e3) return; try { await f(); X.at[k] = now; delete X.err[k]; } catch (e) { X.err[k] = [now, String(e.message).slice(0, 60)]; } };
+  await every('quakes', 18, async () => { X.quakes = (await get('https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/2.5_day.geojson')).features.map(f => [f.properties.time, f.properties.mag, +f.geometry.coordinates[1].toFixed(2), +f.geometry.coordinates[0].toFixed(2), Math.round(f.geometry.coordinates[2]), String(f.properties.place || '').slice(0, 80)]); });
+  await every('net', 28, async () => { const t = Math.floor(now / 1000), j = await get(`https://api.ioda.inetintel.cc.gatech.edu/v2/outages/alerts?entityType=country&from=${t - 6 * 3600}&until=${t}`), last = {}; for (const a of j.data || []) { const k = a.entity.code + a.datasource; if (!last[k] || a.time > last[k].time) last[k] = a; } X.net = {}; for (const a of Object.values(last)) if (a.level === 'critical') X.net[a.entity.code] = a.time * 1000; });
+  await every('launch', 170, async () => { X.launch = (await get('https://ll.thespacedevs.com/2.3.0/launches/upcoming/?limit=10&mode=normal')).results.map(l => ({ name: String(l.name).slice(0, 80), t: Date.parse(l.net), st: l.status?.abbrev, pad: String(l.pad?.location?.name || l.pad?.name || '').slice(0, 70), lat: +l.pad?.latitude || null, lon: +l.pad?.longitude || null })); });
+  await every('news', 55, async () => { const j = await get('https://api.gdeltproject.org/api/v2/doc/doc?query=(%22airspace%20closed%22%20OR%20%22airspace%20closure%22%20OR%20%22flights%20suspended%22%20OR%20%22close%20airspace%22)&mode=artlist&maxrecords=60&format=json&timespan=24h&sort=datedesc'); X.news = (j.articles || []).filter(a => /^https?:/.test(a.url) && /air\s?space|no.fly|flights? (suspend|cancel|halt|divert)|suspend\w* flights?|air\s?base|air\s?strike/i.test(a.title)).filter((a, i, l) => l.findIndex(b => b.title.slice(0, 40) === a.title.slice(0, 40)) === i).slice(0, 8).map(a => ({ title: String(a.title).slice(0, 110), url: a.url, dom: a.domain, t: Date.parse(String(a.seendate).replace(/^(\d{4})(\d\d)(\d\d)T(\d\d)(\d\d).*/, '$1-$2-$3T$4:$5:00Z')) || now })); });
+  await every('sat', 23 * 60, async () => { const out = []; for (const g of ['resource', 'military', 'stations']) { for (const s of await get(`https://celestrak.org/NORAD/elements/gp.php?GROUP=${g}&FORMAT=json`)) out.push({ g, ...s }); await sleep(1500); } if (out.length < 30) throw new Error('short'); await save('satellites.json', { t: now, list: out }); });
+  await save('cross.json', X);
 }
 /** מנה אחת של תאים מכל העולם. כל מחזור מריץ שתי מנות, ומפרסם אחרי כל אחת */
 export async function collectWorld(dir, max = PER_RUN) {
@@ -135,7 +158,7 @@ export async function collectWorld(dir, max = PER_RUN) {
   for (const c of list) {
     if (Date.now() - t0 > 170e3) break; const t = Date.now(), r = await ask(c, book);
     if (!r) { if (++bad > 2) break; await sleep(32e3); continue; }
-    let n = 0; for (const x of r.ac) { const q = normalize(x); if (!q || q.ground || Date.now() - q.t > 90e3) continue; n++; const old = all.get(q.hex); if (!old || old[19] < q.t) { q.desc = ''; all.set(q.hex, pack(q)); } }
+    let n = 0; for (const x of r.ac) { const q = normalize(x); if (!q || (q.ground && !q.mil) || Date.now() - q.t > 90e3) continue; n++; const old = all.get(q.hex); if (!old || old[19] < q.t) { q.desc = ''; all.set(q.hex, pack(q)); } }
     const k = c.join(); cells[k] = { t, n: Math.max(n, Math.floor((cells[k]?.n || 0) * .93)) }; done++; await sleep(Math.max(50, GAP - (Date.now() - t))); // ירידה הדרגתית: אזור שמתרוקן בלילה לא נשכח
   }
   const now = Date.now(), planes = [...all.values()].filter(r => now - r[19] < 25 * 60e3 && !have.has(r[0]));

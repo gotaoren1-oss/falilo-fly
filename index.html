@@ -33,7 +33,8 @@
 <nav id="nav" aria-label="כלים">
   <div class="tabs" role="tablist" aria-label="תצוגות">
     <button role="tab" id="tab-planes" aria-controls="pane-planes" aria-selected="false">חיפוש</button>
-    <button role="tab" id="tab-air" aria-controls="pane-air" aria-selected="false">מרחב אווירי <b id="air-badge" hidden></b></button>
+    <button role="tab" id="tab-mil" aria-controls="pane-mil" aria-selected="false">צבאי <b id="mil-badge" hidden></b></button>
+    <button role="tab" id="tab-air" aria-controls="pane-air" aria-selected="false"><span class="wide">מרחב אווירי</span><span class="slim">מרחב</span> <b id="air-badge" hidden></b></button>
     <button role="tab" id="tab-risk" aria-controls="pane-risk" aria-selected="false">לאן לטוס</button>
     <button role="tab" id="tab-log" aria-controls="pane-log" aria-selected="false">אירועים</button>
   </div>
@@ -60,6 +61,7 @@
     <div class="listhead"><span id="count"></span><select id="sort" aria-label="מיון" hidden><option value="alert">חריגות תחילה</option><option value="alt">לפי גובה</option><option value="gs">לפי מהירות</option><option value="cs">לפי שם</option></select></div>
     <ul id="list" tabindex="-1"></ul>
   </section>
+  <section id="pane-mil" role="tabpanel" aria-labelledby="tab-mil" hidden><div class="row"><button type="button" class="act" id="mil-replay">שחזור 24 שעות</button><button type="button" class="act" id="mil-save">שמירת דוח</button></div><div id="mil-body" tabindex="-1"></div></section>
   <section id="pane-air" role="tabpanel" aria-labelledby="tab-air" hidden><div id="air-head"></div><ul id="zones" tabindex="-1"></ul></section>
   <section id="pane-risk" role="tabpanel" aria-labelledby="tab-risk" hidden>
     <input id="rq" type="search" placeholder="חיפוש מדינה" aria-label="חיפוש מדינה" autocomplete="off">
@@ -73,13 +75,18 @@
 <p id="notice" class="warn" role="status" hidden></p>
 <div id="toasts" role="status" aria-live="polite"></div>
 <div id="layers" role="group" aria-label="שכבות מפה">
+  <button id="lg-b" title="הסבר הצבעים והצורות" aria-pressed="false">מקרא</button>
   <button data-l="focus" title="מציג בבירור רק מטוסים עם חריגה" aria-pressed="false">רק חריגות</button>
+  <button data-l="bases" title="בסיסי תעופה צבאיים בכל העולם" aria-pressed="true">בסיסים</button>
   <button data-l="axes" title="הדרך שבה טיסות עוברות בדרך כלל" aria-pressed="true">נתיבים רגילים</button>
   <button data-l="diff" title="איפה יש יותר או פחות תנועה מהרגיל" aria-pressed="false">צפיפות</button>
   <button data-l="gps" title="איפה מטוסים משדרים מיקום לא מדויק" aria-pressed="false">שיבושי GPS</button>
   <button data-l="zones" title="מדינות עם שינוי חריג בתנועה" aria-pressed="true">אזורים</button>
   <button data-l="risk" title="צביעת מדינות לפי אזהרות מסע" aria-pressed="false">סיכון</button>
   <button data-l="trails" title="הדרך שכל מטוס עבר" aria-pressed="false">שובלים</button>
+  <button data-l="cover" title="אזורים שבהם לא נקלט אף מטוס" aria-pressed="false">כיסוי</button>
+  <button data-l="sats" title="לווייני צילום, לוויינים צבאיים ותחנות חלל" aria-pressed="false">לוויינים</button>
+  <button data-l="quakes" title="רעידות אדמה ב-24 השעות האחרונות" aria-pressed="false">רעידות</button>
 </div>
 <div id="legend"></div>
 <article id="card" hidden aria-label="פרטים"></article>
@@ -88,6 +95,8 @@
   <b>הדמיה, נתונים מומצאים</b><span id="sim-t"></span>
   <button id="sim-play" type="button">השהיה</button><button id="sim-restart" type="button">מההתחלה</button><button id="sim-exit" type="button">יציאה</button>
 </div>
+
+<div id="replay" hidden role="group" aria-label="שחזור 24 שעות"><b>שחזור</b><span id="rp-t"></span><input id="rp-r" type="range" aria-label="זמן בשחזור"><button id="rp-play" type="button">השהיה</button><button id="rp-x" type="button">יציאה</button></div>
 
 <dialog id="settings">
   <form method="dialog">
@@ -107,7 +116,7 @@
     <label class="check"><input id="set-intro" type="checkbox"> להציג את מסך הפתיחה בתחילת כל ביקור</label>
     <label class="check"><input id="set-notify" type="checkbox"> התראת דפדפן כשאזור נעשה חריג</label>
     <div class="row"><button value="save" id="set-save">שמירה</button><button value="sim" id="set-sim">הפעלת הדמיה</button><button value="close">סגירה</button></div>
-    <p class="hint">נתונים: <a href="https://adsb.fi" target="_blank" rel="noopener">adsb.fi</a>, <a href="https://adsb.lol" target="_blank" rel="noopener">adsb.lol</a> (ODbL), <a href="https://flyitalyadsb.com" target="_blank" rel="noopener">FlyItalyADSB</a> (CC BY-SA 4.0), <a href="https://www.adsbdb.com" target="_blank" rel="noopener">adsbdb</a>, <a href="https://commons.wikimedia.org" target="_blank" rel="noopener">ויקישיתוף</a>, <a href="https://aviationweather.gov" target="_blank" rel="noopener">AviationWeather.gov</a>, <a href="https://www.easa.europa.eu/en/domains/air-operations/czibs" target="_blank" rel="noopener">EASA</a>. לא לשימוש בניווט או בהחלטות בטיחות.</p>
+    <p class="hint">נתונים: <a href="https://adsb.fi" target="_blank" rel="noopener">adsb.fi</a>, <a href="https://adsb.lol" target="_blank" rel="noopener">adsb.lol</a> (ODbL), <a href="https://flyitalyadsb.com" target="_blank" rel="noopener">FlyItalyADSB</a> (CC BY-SA 4.0), <a href="https://www.adsbdb.com" target="_blank" rel="noopener">adsbdb</a>, <a href="https://commons.wikimedia.org" target="_blank" rel="noopener">ויקישיתוף</a>, <a href="https://ourairports.com/data/" target="_blank" rel="noopener">OurAirports</a>, <a href="https://celestrak.org" target="_blank" rel="noopener">CelesTrak</a>, <a href="https://earthquake.usgs.gov" target="_blank" rel="noopener">USGS</a>, <a href="https://ioda.inetintel.cc.gatech.edu" target="_blank" rel="noopener">IODA</a>, <a href="https://thespacedevs.com" target="_blank" rel="noopener">The Space Devs</a>, <a href="https://www.gdeltproject.org" target="_blank" rel="noopener">GDELT</a>, <a href="https://aviationweather.gov" target="_blank" rel="noopener">AviationWeather.gov</a>, <a href="https://www.easa.europa.eu/en/domains/air-operations/czibs" target="_blank" rel="noopener">EASA</a>. לא לשימוש בניווט או בהחלטות בטיחות.</p>
   </form>
 </dialog>
 </div>

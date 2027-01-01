@@ -20,3 +20,6 @@ data/health.json
 data/world-slices.json
 data/backup-*.json
 data/world-cells.json
+data/mil.json
+data/cross.json
+data/satellites.json

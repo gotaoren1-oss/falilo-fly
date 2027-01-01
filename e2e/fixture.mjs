@@ -11,7 +11,7 @@ export async function mock(page, { mode = 'ok', n = 300, bot = 'demo_bot', tiles
   await page.route('**/data/world-planes.json', r => r.fulfill({ json: { t: Date.now(), planes: [] } })); await page.route('**/api/trace/*', r => r.fulfill({ json: { from: 'tracked', points: [] } }));
   await page.route('**/data/health.json', r => r.fulfill({ json: { t: Date.now() - 4 * 60e3, world: { t: Date.now() - 3 * 60e3, planes: 12345, fresh: 11800 }, cycles: Array.from({ length: 140 }, (_, i) => Date.now() - i * 600e3), sources: { 'adsb.fi': { today: 900, cap: 8000, okAt: Date.now() }, 'adsb.lol': { today: 60, cap: 500, okAt: Date.now() - 9e5, failAt: Date.now() - 6e5, err: '429' } } } }));
   // כך הבדיקות זהות גם במאגר נקי, שעוד לא נאספו בו נתונים
-  for (const f of ['history', 'grid', 'events', 'risk', 'routes', 'sigmets']) await page.route(`**/data/${f}.json`, r => existsSync(new URL(`../data/${f}.json`, import.meta.url)) ? r.fallback() : r.fulfill({ body: 'null', contentType: 'application/json' }));
+  for (const f of ['history', 'grid', 'events', 'risk', 'routes', 'sigmets', 'mil', 'cross', 'satellites', 'world-cells']) await page.route(`**/data/${f}.json`, r => existsSync(new URL(`../data/${f}.json`, import.meta.url)) ? r.fallback() : r.fulfill({ body: 'null', contentType: 'application/json' }));
   if (!seed) await page.route('**/data/live.json', r => r.fulfill({ json: { t: Date.now(), src: [], planes: [], trails: {} } }));
   await page.route('**/api/**', async r => {
     const p = new URL(r.request().url()).pathname; if (p.endsWith('/health')) return r.fulfill({ json: { version: health.version, clock: health.clock, sources: {} } }); if (p.endsWith('/telegram/info')) return r.fulfill({ json: { bot } });
