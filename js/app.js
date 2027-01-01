@@ -8,6 +8,7 @@ import { explain, isOff, axes, typical, line } from './explain.js';
 import { variants, workerVersion, observe, wanted, eventText, prepGeo, countryAt, alertOptions } from '../worker/worker.js';
 import { Sim } from './sim.js';
 import { initMil } from './milui.js';
+import { flatMap, unwrapLine } from './flat.js';
 import { predict, mover, frameEvery, currentLeg, CAP, FRESH } from './motion.js';
 const VERSION = workerVersion(), OPTS = alertOptions();
 
@@ -57,13 +58,11 @@ const text = (id, layer, filter, size, color, min, max, extra = {}) => ({ id, ty
 if (window.maplibregl) maplibregl.setRTLTextPlugin(new URL('vendor/rtl-text.js', location.href).href, false).catch(() => {});
 const noMap = msg => { const d = document.createElement('div'); d.id = 'nomap'; d.innerHTML = `<p>${msg}</p>`; $('#map').append(d); };
 const hasGL = (() => { try { const c = document.createElement('canvas'); return !!window.maplibregl && !!(c.getContext('webgl2') || c.getContext('webgl')); } catch { return false; } })();
-// בלי WebGL האתר ממשיך לעבוד בלי מפה: רשימה, חיפוש, ניתוח ואזהרות
-function flatMap() {
-  $('#legend').hidden = $('#layers').hidden = true;
-  noMap('הדפדפן הזה לא מצליח להציג מפה (WebGL). הרשימה, החיפוש והניתוח עובדים כרגיל.<br>כדי לראות מפה, אפשר להפעיל האצת גרפיקה בהגדרות הדפדפן.'); let c = { lng: cfg.start.center[0], lat: cfg.start.center[1] }, z = cfg.start.zoom; const cv = document.createElement('canvas');
-  const go = o => { if (o?.center) { const [lng, lat] = Array.isArray(o.center) ? o.center : [o.center.lng, o.center.lat]; c = { lng, lat }; } if (o?.zoom) z = o.zoom; };
-  const real = { getSource: () => undefined, getCanvas: () => cv, getCenter: () => c, getZoom: () => z, setZoom: v => { z = v; }, jumpTo: go, easeTo: go, fitBounds: b => go({ center: [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2] }), queryRenderedFeatures: () => [], getBounds: () => { const w = 360 / 2 ** z * 1.6, h = w * .55; return { getWest: () => c.lng - w / 2, getEast: () => c.lng + w / 2, getSouth: () => c.lat - h / 2, getNorth: () => c.lat + h / 2 }; }, touchZoomRotate: { disableRotation() {} }, once: (e, f) => { if (e === 'style.load') setTimeout(f); } };
-  return new Proxy(real, { get: (t, k) => t[k] ?? (() => {}) });
+// בלי WebGL עולה מפה פשוטה שלא צריכה כרטיס גרפי. מטוסים, תנועה, זום, לחיצה ושכבות עובדים גם בה
+const CREDIT = '<a href="https://adsb.fi">adsb.fi</a>, <a href="https://adsb.lol">adsb.lol</a>, <a href="https://flyitalyadsb.com">FlyItalyADSB</a> (CC BY-SA 4.0)';
+function simpleMap() {
+  noMap('מפה פשוטה: הדפדפן חסם את הגרפיקה. סגירה מלאה ופתיחה מחדש של הדפדפן אמורות להחזיר את המפה המלאה.'); const d = $('#nomap'), x = document.createElement('button'); x.type = 'button'; x.textContent = '✕'; x.setAttribute('aria-label', 'סגירת ההודעה'); x.onclick = () => d.remove(); d.append(x);
+  return flatMap($('#map'), { ...cfg.start, minZoom: minZoom(), borders: fetch('data/borders.json').then(r => r.json()), shapes: fetch('data/land.json').then(r => r.json()), labels: { zoomIn: 'הגדלת המפה', zoomOut: 'הקטנת המפה', credit: CREDIT } });
 }
 // טלפון או טאבלט: פחות זיכרון, כדי שהדפדפן לא יסגור את הדף
 const PHONE = matchMedia('(pointer: coarse)').matches || innerWidth <= 800; if (PHONE && window.maplibregl) maplibregl.setWorkerCount?.(1);
@@ -73,7 +72,7 @@ function keepInside(c, zoom) {
   const z = Math.min(18, Math.max(minZoom(), zoom)), h = box0()[1] / (512 * 2 ** z), M = la => .5 - Math.log(Math.tan(Math.PI / 4 + Math.min(85, Math.max(-85, la)) * Math.PI / 360)) / (2 * Math.PI), y = h >= 1 ? .5 : Math.min(1 - h / 2, Math.max(h / 2, M(c.lat)));
   return { center: new maplibregl.LngLat(c.lng, 360 / Math.PI * Math.atan(Math.exp((.5 - y) * 2 * Math.PI)) - 90), zoom: z };
 }
-const map = !hasGL ? flatMap() : new maplibregl.Map({
+const map = !hasGL ? simpleMap() : new maplibregl.Map({
   container: 'map', ...cfg.start, minZoom: minZoom(), maxZoom: 18, transformConstrain: keepInside, locale: { 'NavigationControl.ZoomIn': 'הגדלת המפה', 'NavigationControl.ZoomOut': 'הקטנת המפה', 'NavigationControl.ResetBearing': 'יישור המפה לצפון. גרירה עם כפתור ימני, או שתי אצבעות, מסובבת ומטה', 'AttributionControl.ToggleAttribution': 'מקורות המפה והנתונים', 'Map.Title': 'מפת מטוסים' }, attributionControl: false, maxPitch: 65, ...(PHONE && { pixelRatio: Math.min(devicePixelRatio, 2), maxTileCacheSize: 12, maxTileCacheZoomLevels: 1, maxPitch: 55 }), fadeDuration: PHONE ? 0 : 300,
   style: {
     version: 8, glyphs: 'https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf',
@@ -101,8 +100,12 @@ map.getCanvas().setAttribute('aria-label', 'מפת מטוסים. חצים להז
 // כשל באריחי המפה: הודעה אחת ברורה, והמטוסים ממשיכים לעבוד
 map.on('error', e => { if (e.sourceId === 'omt' || /openfreemap/.test(e.error?.url || e.error?.message || '')) { if (S.mapErr) return; S.mapErr = true; S.fallback?.(true); notice(); } });
 map.on('sourcedata', e => { if (e.sourceId === 'omt' && e.tile && e.isSourceLoaded && S.mapErr) { S.mapErr = false; S.fallback?.(false); notice(); } });
-map.addControl(new maplibregl.AttributionControl({ compact: true, customAttribution: '<a href="https://adsb.fi">adsb.fi</a>, <a href="https://adsb.lol">adsb.lol</a>, <a href="https://flyitalyadsb.com">FlyItalyADSB</a> (CC BY-SA 4.0)' }), 'bottom-left');
-map.addControl(new maplibregl.NavigationControl({ showCompass: true, visualizePitch: true }), 'bottom-left');
+if (hasGL) {
+  map.addControl(new maplibregl.AttributionControl({ compact: true, customAttribution: CREDIT }), 'bottom-left');
+  map.addControl(new maplibregl.NavigationControl({ showCompass: true, visualizePitch: true }), 'bottom-left');
+  // הגרפיקה נלקחה ולא חזרה תוך 8 שניות: טעינה מחדש, שעולה במפה הפשוטה אם צריך. לא יותר מפעם בדקה
+  let gone = 0; map.on('webglcontextlost', () => { clearTimeout(gone); const check = () => { if (document.hidden) return void (gone = setTimeout(check, 3000)); let t = 0; try { t = +sessionStorage.getItem('sw-gl') || 0; if (Date.now() - t < 60e3) return; sessionStorage.setItem('sw-gl', Date.now()); } catch { return; } location.reload(); }; gone = setTimeout(check, 8000); }); map.on('webglcontextrestored', () => clearTimeout(gone));
+}
 
 const SHAPES = {
   airliner: 'M16 2c1.3 0 2 1.6 2 3.6V12l11 6.6v2.6L18 18v6.4l3.4 2.6v2L16 27.6 10.6 29v-2l3.4-2.6V18L3 21.2v-2.6L14 12V5.6C14 3.6 14.7 2 16 2z',
@@ -147,7 +150,8 @@ const box = (la, lo, s) => ({ type: 'Polygon', coordinates: [[[lo, la], [lo + s,
 
 const ready = Promise.all([new Promise(r => map.once('style.load', r)), fetch('data/zones.json').then(r => { if (!r.ok) throw 0; return r.json(); }).catch(() => { S.zoneErr = true; return { type: 'FeatureCollection', features: [] }; }), fetch('data/world.json').then(r => { if (!r.ok) throw 0; return r.json(); }).catch(() => ({ type: 'FeatureCollection', features: [] }))]).then(([, z, w]) => {
   S.zones = prepZones(z); S.zoneFC = z; addIcons();
-  map.addSource('world', { type: 'geojson', data: w }); S.world = w;
+  const turn = r => unwrapLine(r), flat = { ...w, features: w.features.map(f => ({ ...f, geometry: { ...f.geometry, coordinates: f.geometry.type === 'Polygon' ? f.geometry.coordinates.map(turn) : f.geometry.coordinates.map(p => p.map(turn)) } })) }; map.addSource('world', { type: 'geojson', data: flat }); // מדינה שחוצה את קו התאריך לא נמרחת לרוחב המפה
+  S.world = w;
   // מפת גיבוי מקובץ מקומי, מוצגת רק כשהרקע המקוון לא נטען
   map.addLayer({ id: 'fb-sea', type: 'background', layout: { visibility: 'none' }, paint: { 'background-color': '#07121f' } }, 'water');
   map.addLayer({ id: 'fb-land', type: 'fill', source: 'world', layout: { visibility: 'none' }, paint: { 'fill-color': '#1f3447' } }, 'water');

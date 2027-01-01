@@ -70,7 +70,7 @@ dialog{max-height:90dvh;overflow:auto}dialog h2:not(:first-child){margin-top:20p
 button,summary,select,input:not([type=checkbox]):not([type=range]){min-height:32px}
 #card dd em{display:block;font:normal .75rem var(--sans);color:var(--dim)}
 .warn{background:#3a1620;color:#ffd7d7;border-radius:8px;padding:10px 12px;font-size:.875rem}
-#nomap{position:absolute;inset:0;display:grid;place-content:center;text-align:center;padding:24px;color:var(--dim)}
+#nomap{position:absolute;z-index:3;inset-inline:0;margin:auto;bottom:16px;width:min(560px,calc(100% - 180px));display:flex;gap:8px;align-items:flex-start;padding:8px 12px;border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--ink);font-size:.8125rem}#nomap p{margin:4px 0;flex:1}#nomap button{background:none;border:0;color:var(--ink);font:inherit;cursor:pointer;min-width:44px;min-height:44px;flex:none}
 @media(max-width:800px){.chips button,#layers button,.tabs button,#search button,.act,.card-x,#gear,#status,dialog button,#sim button{min-height:44px}.tabs{gap:0;justify-content:space-between}#bar{height:56px}#layers{top:64px}#layers button{font-size:.8125rem}.maplibregl-ctrl-attrib{max-width:calc(100vw - 20px)}#zones .z,#risk .z,#log button,#list button{min-height:48px}.check input{width:22px;height:22px}#grab{height:26px;min-height:26px}#grab::after{inset:11px calc(50% - 20px)}}
 @media(max-width:359px){#status span{max-width:84px}.brand span{font-size:.875rem}.brand small{font-size:.5625rem}}
 /* מסך נמוך לרוחב, או זום גבוה: החלונית בצד והתוכן נגלל */
@@ -136,3 +136,5 @@ body.open{--pw:360px}#map{inset:var(--top) var(--pw) 0 0}
 
 /* יש מטוסים על המפה, ולכן זו הודעת מידע ולא תקלה */
 #notice.soft{background:var(--panel);color:var(--ink);border:1px solid var(--line);box-shadow:none}
+#map>.maplibregl-canvas.flat:focus-visible{outline:3px solid #ecc97e;outline-offset:-3px}#map:has(>.flat) .maplibregl-ctrl-attrib{background:var(--panel);color:var(--dim);border-radius:8px;padding:2px 8px;margin:0 0 8px 8px}
+@media(max-width:800px){#nomap{width:auto;margin:0;right:8px;left:72px;bottom:44px;font-size:.8125rem}body:has(#card:not([hidden])) #nomap,body.open #nomap{display:none}}
