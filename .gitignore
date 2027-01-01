@@ -23,3 +23,7 @@ data/world-cells.json
 data/mil.json
 data/cross.json
 data/satellites.json
+data/intel.json
+data/intel-hist.json
+data/fires.json
+data/state.json

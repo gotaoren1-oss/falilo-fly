@@ -145,7 +145,7 @@ GitHub מכבה הרצות מתוזמנות במאגר ציבורי אחרי 60 
 
 ## תמונה צבאית
 
-- **בסיסים:** `data/bases.json`, 901 בסיסים מ-OurAirports (נחלת הכלל). רענון: `node scripts/bases.mjs`.
+- **בסיסים:** `data/bases.json`, 898 בסיסים מ-OurAirports (נחלת הכלל). רענון: `node scripts/bases.mjs`.
 - **איסוף:** כל מחזור מעדכן את `mil.json` (מסלולי 24 שעות, ביקורים בבסיסים, דפוסים) ואת `cross.json` (רעידות, אינטרנט, שיגורים, חדשות). לוויינים: `satellites.json`, פעם ביום.
 - **דופק בסיס וגשר אווירי** משווים לרגיל רק אחרי 7 ימי איסוף.
 - **הציון** הוא אינדיקציה, לא תחזית. משפחת סימנים אחת לבד מוגבלת ל-40 מתוך 100, ואזור בלי כיסוי לא מקבל ציון.
@@ -153,3 +153,9 @@ GitHub מכבה הרצות מתוזמנות במאגר ציבורי אחרי 60 
 
 ### בלי כרטיס גרפי
 כשהדפדפן חוסם WebGL עולה `js/flat.js`: מפה פשוטה על קנבס רגיל, עם אותן שכבות ואותן פעולות, בלי רחובות ועד זום 11. הגבולות ב-`data/land.json` מ-Natural Earth 1:50m (נחלת הכלל).
+
+## מודיעין והצלבה
+`scripts/intel.mjs` רץ אחרי כל איסוף (`.github/workflows/intel.yml`) ונשמר בענף `intel`, בנפרד מנתוני המטוסים. המנוע ב-`js/intel.js`: הציון עובר "שגרה" רק כששלושה תחומים שונים חריגים באותו אזור בתוך 24 שעות.
+מקורות בלי מפתח: ADS-B, GPSJam, FAA, EASA, NASA FIRMS, Sentinel-1 ו-2 (Planetary Computer), IODA, USGS, EMSC, GDACS, GDELT, Digitraffic (הים הבלטי), FRED, ECB.
+**אוניות במזרח התיכון:** מפתח חינמי מ-aisstream.io, ב-GitHub: Settings, Secrets and variables, Actions, New repository secret, בשם `AISSTREAM_KEY`. לא מכניסים מפתחות לקוד.
+כיול מחדש מול אירועי עבר: `node scripts/calibrate.mjs`. כבלים: TeleGeography, CC BY-NC-SA 3.0.

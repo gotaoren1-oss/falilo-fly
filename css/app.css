@@ -138,3 +138,10 @@ body.open{--pw:360px}#map{inset:var(--top) var(--pw) 0 0}
 #notice.soft{background:var(--panel);color:var(--ink);border:1px solid var(--line);box-shadow:none}
 #map>.maplibregl-canvas.flat:focus-visible{outline:3px solid #ecc97e;outline-offset:-3px}#map:has(>.flat) .maplibregl-ctrl-attrib{background:var(--panel);color:var(--dim);border-radius:8px;padding:2px 8px;margin:0 0 8px 8px}
 @media(max-width:800px){#nomap{width:auto;margin:0;right:8px;left:72px;bottom:44px;font-size:.8125rem}body:has(#card:not([hidden])) #nomap,body.open #nomap{display:none}}
+
+/* מודיעין והצלבה */
+.zx{padding:0 2px 10px}.zx h4{margin:12px 0 4px;font-size:.875rem;font-weight:600}.sg li{padding:7px 0;border-bottom:1px solid #1b3048;font-size:.875rem}.sg small{display:block;color:var(--dim);font-size:.8125rem;margin-top:2px}
+.sc{display:grid;grid-template-columns:1fr auto;gap:2px 8px;font-size:.875rem;padding:4px 0}.sc b{font:500 .875rem var(--mono)}.sc i{grid-column:1/-1;height:5px;border-radius:3px;background:linear-gradient(to left,#8fb7e0 var(--w),#1b3048 var(--w))}
+.cv li{display:grid;grid-template-columns:20px 1fr auto;gap:0 6px;padding:6px 0;border-bottom:1px solid #1b3048;font-size:.875rem}.cv i,.cv em{font-style:normal;color:var(--dim)}.cv em{font-size:.8125rem}.cv b{font-weight:500}.cv span{grid-column:2/-1;color:var(--dim);font-size:.8125rem;overflow-wrap:anywhere}.cv .ok{color:inherit;margin:0}.cv .ok i{color:var(--ok)}.cv .hot i,.cv .hot em{color:var(--sand);font-weight:600}
+.ix{border-top:1px solid #1b3048;padding:4px 0}.ix summary{min-height:44px;display:flex;align-items:center;color:var(--ink);font-weight:500}.ix summary::before{content:"◂";margin-inline-end:8px;color:var(--dim)}.ix[open] summary::before{content:"▾"}
+.pics{display:grid;gap:8px}.pics figure{margin:0}.pics img{width:100%;height:auto;border-radius:6px;display:block;background:#0a1624}.pics figcaption{font-size:.8125rem;color:var(--dim);margin-top:3px}#sat-cmp{margin-bottom:10px}

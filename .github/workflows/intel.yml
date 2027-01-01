@@ -1,0 +1,26 @@
+name: intel
+# מודיעין והצלבה. רץ אחרי כל איסוף מטוסים ונשמר בענף intel, כדי שתקלה כאן לא תיגע במפה
+on:
+  workflow_run: { workflows: [collect], types: [completed] }
+  workflow_dispatch:
+permissions: { contents: write }
+concurrency: { group: intel, cancel-in-progress: false }
+jobs:
+  intel:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: Load previous data
+        run: |
+          mkdir -p in out
+          git fetch --depth=1 origin data && git archive FETCH_HEAD | tar -x -C in
+          if git ls-remote --exit-code --heads origin intel >/dev/null; then git fetch --depth=1 origin intel && git archive FETCH_HEAD | tar -x -C out; fi
+      - name: Collect and cross-check
+        run: node scripts/intel.mjs in out
+        env: { AISSTREAM_KEY: '${{ secrets.AISSTREAM_KEY }}' }
+      - name: Publish
+        run: sh scripts/publish.sh out intel
+        env: { GITHUB_TOKEN: '${{ github.token }}' }

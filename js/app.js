@@ -39,7 +39,7 @@ const hhmm = t => new Date(t).toLocaleTimeString('he-IL', { hour: '2-digit', min
 const ago = ms => { const m = Math.round(ms / 60e3); return m < 1 ? 'עכשיו' : m === 1 ? 'לפני דקה' : m < 90 ? `לפני ${m} דקות` : `לפני ${Math.round(m / 60)} שעות`; };
 
 const S = { mode: 'snap', planes: new Map(), trails: {}, flags: new Map(), runs: [], grid: null, events: [], risk: null, routes: {}, cmp: { dev: new Map(), avoid: {}, via: {}, checked: 0 }, axes: [], axisSel: null, sigmets: [], bot: undefined, follow: false, trace: new Map(), saved: new Map(), snapT: 0, air: { zones: [] }, sel: null, sim: null, zones: [], err: '', liveErr: '', partial: false, route: new Map(), lastLive: 0, prevLevels: null };
-const L = { axes: true, diff: false, gps: false, zones: true, trails: false, risk: false, focus: false, bases: true, cover: false, quakes: false, sats: false }; let mil = null;
+const L = { axes: true, diff: false, gps: false, zones: true, trails: false, risk: false, focus: false, bases: true, cover: false, quakes: false, sats: false, fires: false, airspace: false, ships: false }; let mil = null;
 const UI = { country: 1, city: 1, plane: 1, ...(() => { try { return JSON.parse(store.get('sw-ui') || '{}'); } catch { return {}; } })() };
 const F = { q: '', kinds: new Set(Object.keys(KINDS)) };
 const proxyUrl = () => (store.get('sw-proxy') || (LOCAL ? '/api' : cfg.proxy) || '').replace(/\/$/, '');
@@ -315,7 +315,7 @@ function drawLayers() {
     + (S.mode === 'live' && snapN() ? `<div>${dot('#ffffff8c')}חיוור עם ≈: מיקום משוער, לא חי</div>` : '') + (S.mode === 'sim' ? `<div>${dot('#ffffff59')}באזור בלי מקלטים</div>` : !S.axes.length && L.axes ? '<div>הנתיבים הירוקים יופיעו אחרי 3 טיסות קודמות באותו מספר</div>' : '')
     + (L.diff ? g.cells.length || g.days >= 7 ? `<div>${sq(COL.more)}יותר תנועה מהרגיל ${sq(COL.less)}פחות</div>` : `<div>צפיפות: נלמדו ${g.days || 0} מתוך 7 ימים</div>` : '')
     + (L.risk ? '<div><i style="background:#4f8f8a"></i>שגרה <i style="background:#d9b860"></i>זהירות <i style="background:#e08a4a"></i>לשקול מחדש <i style="background:#d6455f"></i>לא לנסוע</div>' : '')
-    + (L.gps ? `<div>${sq(COL.jam)}שיעור מטוסים עם דיוק GPS ירוד</div>` : '') + (L.cover ? `<div>${sq('#0a0f16')}כהה: אין קליטה, לא שמיים ריקים</div>` : '') + (L.sats ? `<div>${dot('#9be7ff')}לוויין צילום ומיפוי ${dot('#8f9bff')}צבאי ${dot('#fff')}תחנת חלל</div>` : '') + (L.quakes ? `<div>${dot('#c9a27a')}רעידת אדמה, 24 שעות</div>` : '');
+    + (L.gps ? `<div>${sq(COL.jam)}שיעור מטוסים עם דיוק GPS ירוד</div>` : '') + (L.cover ? `<div>${sq('#0a0f16')}כהה: אין קליטה, לא שמיים ריקים</div>` : '') + (L.sats ? `<div>${dot('#9be7ff')}לוויין צילום ומיפוי ${dot('#8f9bff')}צבאי ${dot('#fff')}תחנת חלל</div>` : '') + (L.quakes ? `<div>${dot('#c9a27a')}רעידת אדמה, 24 שעות</div>` : '') + (L.fires ? `<div>${dot('#ff6a3d')}מוקד חום חדש ${dot('#b98a5a')}שריפת שדה</div>` : '') + (L.airspace ? `<div>${sq('#ff5d6c')}איסור טיסה ${sq('#ffb454')}אזהרה</div>` : '') + (L.ships ? `<div>${dot('#0c1a2b', '#5fd0c5')}ספינה שהפסיקה לשדר ${dot('#5fd0c5')}שוהה ליד כבל</div>` : '');
   $('#lg-more').ontoggle = e => { legendOpen = e.target.open; }; mil?.draw(); mil?.tickSat();
 }
 
@@ -546,6 +546,7 @@ function flag(p) {
   const T = S.mode === 'sim' ? S.sim.t : Date.now();
   for (const x of e) if (x.level >= 2) { const key = p.hex + x.kind; if (!S.events.some(q => q.key === key && T - q.t < 3 * 3600e3)) S.events.push({ t: T, key, ...x, hex: p.hex, cs: p.cs || p.reg || p.hex, lat: p.lat, lon: p.lon }); }
 }
+const getIntel = async f => { const b = dataBase(), r = await fetch(/\/data\/$/.test(b) && /^https/.test(b) ? b.replace(/data\/$/, 'intel/') + f : 'data/' + f, { cache: 'no-cache' }); if (!r.ok) throw new Error(r.status); return r.json(); };
 async function getJson(f) { const r = await fetch(dataBase() + f, { cache: 'no-cache' }); if (!r.ok) throw new Error(r.status); return r.json(); }
 async function loadSnapshot() {
   try {
@@ -724,7 +725,7 @@ function renderHealth() {
   if (H?.world) out.push(row(Date.now() - H.world.t < 30 * 60e3, 'כל העולם', `${nf(H.world.planes)} מטוסים, מהם ${nf(H.world.fresh)} נקלטו ב-12 הדקות שלפני האיסוף האחרון, ${ago(Date.now() - H.world.t)}.`));
   out.push(row(!u ? null : P?.version === VERSION ? true : P ? false : null, 'מתווך', !u ? 'לא הוגדר.' : !P ? 'בודק.' : P.version === VERSION ? `גרסה ${VERSION}, זהה למאגר.` : P.version ? `פרוסה גרסה ${esc(P.version)}, ובמאגר ${VERSION}. צריך להדביק את הקובץ החדש.` : `הגרסה הפרוסה לא מזדהה. במאגר: ${VERSION}. צריך להדביק את הקובץ החדש.`));
   if (P?.version) out.push(row(!!P.clock, 'שעון האיסוף', P.clock ? 'המתווך מפעיל את האוסף כל 10 דקות.' : 'חסר סוד GITHUB_TOKEN, ולכן האיסוף תלוי בתזמון של GitHub.'));
-  if (S.mode === 'live') out.push(row(!S.liveErr, 'נתון חי', S.liveErr ? esc(S.liveErr) : S.lastLive ? `עודכן ${since(S.lastLive)}${S.src ? `, מקור ${esc(S.src)}` : ''}.` : 'מתחבר.'));
+  if (S.mode === 'live') out.push(row(!dark(), 'נתון חי', dark() ? esc(S.liveErr || 'אין נתון חי כבר יותר מדקה') : S.liveErr ? 'הפסקה קצרה במקור. המטוסים ממשיכים לזוז לפי הערכה.' : S.lastLive ? `עודכן ${since(S.lastLive)}${S.src ? `, מקור ${esc(S.src)}` : ''}.` : 'מתחבר.'));
   for (const [n, x] of Object.entries(H?.sources || {})) out.push(row(x.okAt && (!x.failAt || x.okAt >= x.failAt), esc(n), `${x.today || 0} בקשות היום${x.cap ? ` מתוך ${x.cap}` : ''}.${x.failAt ? ` כשל אחרון ${ago(Date.now() - x.failAt)}${x.err ? `: ${esc(x.err)}` : ''}.` : ''}`));
   morph($('#health'), out.join(''));
 }
@@ -753,7 +754,7 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#setti
 await ready;
 /* ================= תמונה צבאית ================= */
 const when = t => { const d = new Date(t), n = new Date(), k = Math.round((new Date(d).setHours(0, 0, 0, 0) - n.setHours(0, 0, 0, 0)) / 86400e3); return (k === 0 ? '' : k === -1 ? 'אתמול ' : k === 1 ? 'מחר ' : `${d.getDate()}.${d.getMonth() + 1} `) + hhmm(t); };
-mil = initMil({ $, S, L, map, esc, nf, hhmm, ago, getJson, select, COL, fc, show, tabs, say, toast, when, over: (la, lo) => (geo().length && countryAt(geo(), la, lo)) || 'ים', hide: on => { for (const l of ['planes', 'dots', 'shade', 'plane-names', 'rings', 'sos', 'lead', 'trails', 'trails-c', 'trails-x', 'sel', 'usual', 'usual-c', 'hunt']) if (map.getLayer?.(l)) map.setLayoutProperty(l, 'visibility', on ? 'none' : 'visible'); } });
+mil = initMil({ $, S, L, map, esc, nf, hhmm, ago, getJson, getIntel, select, COL, fc, show, tabs, say, toast, when, over: (la, lo) => (geo().length && countryAt(geo(), la, lo)) || 'ים', hide: on => { for (const l of ['planes', 'dots', 'shade', 'plane-names', 'rings', 'sos', 'lead', 'trails', 'trails-c', 'trails-x', 'sel', 'usual', 'usual-c', 'hunt']) if (map.getLayer?.(l)) map.setLayoutProperty(l, 'visibility', on ? 'none' : 'visible'); } });
 ready.then(() => { if (!map.getSource?.('bases')) mil.layers(); });
 window.skywatch = { S, map, W, mil }; renderWatches(); show(null);
 new URLSearchParams(location.search).has('sim') ? startSim() : (start(), location.hash.length > 1 && fromHash());
