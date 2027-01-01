@@ -1,6 +1,6 @@
 import cfg from './config.js';
 import { dist, greatCircle, crossTrack, project, prepZones } from './geo.js';
-import { normalize, unpack, KINDS } from './aircraft.js';
+import { normalize, unpack, KINDS, role, ROLES, bulk } from './aircraft.js';
 import { gpsBad, measure, assessZones, gridDiff, inspect, compareRoutes, mergeRoutes, pastFlights, devText } from './detect.js';
 import { countryRisk, LEVELS } from './risk.js';
 import { heOf } from './country.js';
@@ -64,20 +64,33 @@ function flatMap() {
   const real = { getSource: () => undefined, getCanvas: () => cv, getCenter: () => c, getZoom: () => z, setZoom: v => { z = v; }, jumpTo: go, easeTo: go, fitBounds: b => go({ center: [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2] }), queryRenderedFeatures: () => [], getBounds: () => { const w = 360 / 2 ** z * 1.6, h = w * .55; return { getWest: () => c.lng - w / 2, getEast: () => c.lng + w / 2, getSouth: () => c.lat - h / 2, getNorth: () => c.lat + h / 2 }; }, touchZoomRotate: { disableRotation() {} }, once: (e, f) => { if (e === 'style.load') setTimeout(f); } };
   return new Proxy(real, { get: (t, k) => t[k] ?? (() => {}) });
 }
+// הזום הרחוק ביותר מראה את כל העולם במסך אחד, גם בטלפון עומד. בלי זה הספרייה חותכת את העולם כדי למלא את הגובה
+const box0 = () => { const e = $('#map'); return [e.clientWidth || innerWidth, e.clientHeight || innerHeight]; }, minZoom = () => Math.max(-1.2, Math.log2(Math.min(...box0()) / 512) - .02);
+function keepInside(c, zoom) {
+  const z = Math.min(18, Math.max(minZoom(), zoom)), h = box0()[1] / (512 * 2 ** z), M = la => .5 - Math.log(Math.tan(Math.PI / 4 + Math.min(85, Math.max(-85, la)) * Math.PI / 360)) / (2 * Math.PI), y = h >= 1 ? .5 : Math.min(1 - h / 2, Math.max(h / 2, M(c.lat)));
+  return { center: new maplibregl.LngLat(c.lng, 360 / Math.PI * Math.atan(Math.exp((.5 - y) * 2 * Math.PI)) - 90), zoom: z };
+}
 const map = !hasGL ? flatMap() : new maplibregl.Map({
-  container: 'map', ...cfg.start, minZoom: 2, maxZoom: 14, attributionControl: false, dragRotate: false, pitchWithRotate: false,
+  container: 'map', ...cfg.start, minZoom: minZoom(), maxZoom: 18, transformConstrain: keepInside, locale: { 'NavigationControl.ZoomIn': 'הגדלת המפה', 'NavigationControl.ZoomOut': 'הקטנת המפה', 'AttributionControl.ToggleAttribution': 'מקורות המפה והנתונים', 'Map.Title': 'מפת מטוסים' }, attributionControl: false, dragRotate: false, pitchWithRotate: false,
   style: {
     version: 8, glyphs: 'https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf',
     sources: { omt: { type: 'vector', url: 'https://tiles.openfreemap.org/planet' } },
     layers: [
       { id: 'bg', type: 'background', paint: { 'background-color': '#1f3447' } },
       { id: 'water', type: 'fill', source: 'omt', 'source-layer': 'water', paint: { 'fill-color': '#07121f' } },
-      { id: 'roads', type: 'line', source: 'omt', 'source-layer': 'transportation', minzoom: 8, filter: ['in', 'class', 'motorway', 'trunk', 'primary'], paint: { 'line-color': '#2b4763', 'line-width': 1 } },
-      { id: 'runway', type: 'line', source: 'omt', 'source-layer': 'aeroway', minzoom: 9, paint: { 'line-color': '#7d9599', 'line-width': ['interpolate', ['linear'], ['zoom'], 9, 1, 14, 8] } },
+      { id: 'aero', type: 'fill', source: 'omt', 'source-layer': 'aeroway', minzoom: 10, filter: ['==', ['geometry-type'], 'Polygon'], paint: { 'fill-color': '#2c4258' } },
+      { id: 'streets', type: 'line', source: 'omt', 'source-layer': 'transportation', minzoom: 12, filter: ['in', 'class', 'secondary', 'tertiary', 'minor', 'service'], layout: { 'line-cap': 'round' }, paint: { 'line-color': '#3d5f82', 'line-width': ['interpolate', ['exponential', 1.5], ['zoom'], 12, .5, 15, 2, 18, 11] } },
+      { id: 'roads', type: 'line', source: 'omt', 'source-layer': 'transportation', minzoom: 8, filter: ['in', 'class', 'motorway', 'trunk', 'primary'], layout: { 'line-cap': 'round' }, paint: { 'line-color': '#4a7099', 'line-width': ['interpolate', ['exponential', 1.5], ['zoom'], 8, 1, 13, 2.2, 18, 18] } },
+      { id: 'houses', type: 'fill', source: 'omt', 'source-layer': 'building', minzoom: 15, paint: { 'fill-color': '#35506a', 'fill-outline-color': '#6585a3' } },
+      { id: 'taxi', type: 'line', source: 'omt', 'source-layer': 'aeroway', minzoom: 11, filter: ['all', ['==', ['geometry-type'], 'LineString'], ['!=', ['get', 'class'], 'runway']], paint: { 'line-color': '#5d7486', 'line-width': ['interpolate', ['exponential', 1.5], ['zoom'], 11, .6, 14, 3, 18, 22] } },
+      { id: 'runway', type: 'line', source: 'omt', 'source-layer': 'aeroway', minzoom: 9, filter: ['all', ['==', ['geometry-type'], 'LineString'], ['==', ['get', 'class'], 'runway']], paint: { 'line-color': '#9fb4bd', 'line-width': ['interpolate', ['exponential', 1.5], ['zoom'], 9, 1.2, 14, 7, 18, 60] } },
       { id: 'border', type: 'line', source: 'omt', 'source-layer': 'boundary', filter: ['all', ['==', 'admin_level', 2], ['!=', 'maritime', 1]], paint: { 'line-color': '#87a3bd', 'line-width': ['interpolate', ['linear'], ['zoom'], 2, .8, 7, 1.8] } },
-      text('city', 'place', ['all', ['==', 'class', 'city'], ['<=', 'rank', 6]], 12, '#b3c4c6', 4.5, 14),
-      text('town', 'place', ['==', 'class', 'town'], 11, '#9db0b2', 8, 14),
-      text('country', 'place', ['==', 'class', 'country'], 13, '#e4ecea', 2, 9),
+      text('city', 'place', ['all', ['==', 'class', 'city'], ['<=', 'rank', 6]], 12, '#b3c4c6', 4.5, 19),
+      text('town', 'place', ['==', 'class', 'town'], 11, '#9db0b2', 8, 19),
+      text('quarter', 'place', ['in', 'class', 'suburb', 'village', 'neighbourhood'], 11, '#9db0b2', 12, 19),
+      text('street', 'transportation_name', ['has', 'name'], 11, '#a9bccb', 14, 19, { 'symbol-placement': 'line' }),
+      text('airport', 'aerodrome_label', ['has', 'iata'], 12, '#ecc97e', 8, 19, { 'text-field': ['step', ['zoom'], ['get', 'iata'], 11, ['concat', label, ' ', ['get', 'iata']]], 'text-offset': [0, .8], 'text-anchor': 'top' }),
+      text('country', 'place', ['==', 'class', 'country'], 13, '#e4ecea', 0, 9),
     ],
   },
 });
@@ -94,24 +107,31 @@ const SHAPES = {
   biz: 'M16 3c1 0 1.500 1.500 1.500 3.500V15l8.500 5v2l-8.500-2v3l4 2.500V27.500L16 26.500l-5.500 1V25.500l4-2.500v-3L6 22v-2l8.500-5V6.500C14.500 4.500 15 3 16 3z',
   light: 'M16 5c1.200 0 1.800 1 1.800 2.500V11H29v3.600l-11.200 1L17.300 23l4 1.500v2h-10.600v-2l4-1.500-.5-7.400L3 14.600V11h11.200V7.500C14.200 6 14.800 5 16 5z',
   heli: 'M7 5.600 14.300 13c.4-.6 1-1 1.700-1s1.300.4 1.700 1L25 5.600 26.400 7 18.500 15v3l7.900 7.800-1.400 1.400-7-7-.7 8h-2.600l-.7-8-7 7L5.600 25.800 13.500 18v-3L5.600 7z',
-  mil: 'M16 2l2.200 8L28 22v3l-9-2.400 1 3.600 2 1.800v1.500L16 28l-6 1.500V28l2-1.800 1-3.600L4 25v-3l9.800-12z',
+  mil: 'M16 2.500l10 24-10-5.500-10 5.500z', // צבאי שתפקידו לא ידוע: חץ פשוט, כדי לא להיראות כמו קרב
   other: 'M16 8l7 14-7-3.500L9 22z',
+  // תפקידים צבאיים
+  fighter: 'M16 1l1.700 7.500 2 5.500L29 22v2.500l-7.500-1 2 4.500v1.500l-4.500-1.500L16 26l-3 2-4.500 1.500V28l2-4.500-7.500 1V22l9.300-8 2-5.500z',
+  lift: 'M16 2c1.700 0 2.400 1.500 2.400 3.500V10.500H21V9h2v1.500h3V9h2v1.500h2.500V14.500l-12.100 1.500v8l5 2v2.300L16 27.500l-7.400.800V26l5-2v-8L1.500 14.500V10.500H4V9h2v1.500h3V9h2v1.500h2.600V5.500C13.600 3.500 14.300 2 16 2z',
+  tanker: 'M16 1c1.500 0 2.300 1.500 2.300 3.500V10l11.200 6.500v2.800l-11.200-3V21l3.700 2.500v2L17 24.500V29h1.800v2.500h-5.600V29H15v-4.500l-5 1v-2L13.700 21v-4.700l-11.200 3v-2.800L13.700 10V4.500C13.700 2.500 14.500 1 16 1z',
+  isr: 'M16 1.500c1.300 0 2 1.500 2 3.500v6.500l11.500 6v2.500L21 18.500a5.500 5.500 0 0 1-3 4.300v2l3.500 2.500v2L16 28l-5.500 1.300v-2L14 24.800v-2a5.500 5.500 0 0 1-3-4.300L2.500 20v-2.500l11.500-6V5c0-2 .7-3.500 2-3.500zM16 15a3 3 0 1 0 0 6 3 3 0 0 0 0-6z',
+  drone: 'M16 4c1.400 0 2 1.300 2 3v5h13v2.300l-13 1.200V23l4.500 4.500-1.300 1.300L16 24.500l-5.200 4.300-1.300-1.300L14 23v-7.500L1 14.300V12h13V7c0-1.700.6-3 2-3z',
 };
 // לכל זהות: מילוי וקו מתאר. צבאי ישראלי: כחול עם מסגרת כתומה
 const LOOK = { other: [COL.other, '#07121f', 2.6], mil: [COL.mil, '#07121f', 2.6], isr: [COL.isr, '#07121f', 2.6], both: [COL.isr, COL.mil, 5] };
 const isIsr = p => p.country === 'ישראל', look = p => (p.kind === 'mil' ? isIsr(p) ? 'both' : 'mil' : isIsr(p) ? 'isr' : 'other');
 function addIcons() {
   for (const k in SHAPES) for (const v in LOOK) {
+    if (ROLES[k] && k !== 'heli' && (v === 'other' || v === 'isr')) continue; // תפקיד צבאי תמיד בצבע צבאי
     const [fill, edge, w] = LOOK[v], cv = document.createElement('canvas'); cv.width = cv.height = 108; const g = cv.getContext('2d'); g.scale(3, 3); g.translate(2, 2);
     const p = new Path2D(SHAPES[k]); g.lineJoin = 'round'; if (v === 'both') { g.strokeStyle = '#07121f'; g.lineWidth = 7; g.stroke(p); } g.strokeStyle = edge; g.lineWidth = w; g.stroke(p); g.fillStyle = fill; g.fill(p);
     map.addImage(k + '-' + v, g.getImageData(0, 0, 108, 108), { pixelRatio: 3 });
   }
 }
 function applyUI() {
-  const z = (a, b) => ['interpolate', ['linear'], ['zoom'], 2, a, 6, b], P = UI.plane;
+  const z = (a, b) => ['interpolate', ['linear'], ['zoom'], 0, a * .78, 2, a, 6, b], P = UI.plane;
   map.setLayoutProperty('country', 'text-size', z(12 * UI.country, 17 * UI.country)); map.setLayoutProperty('country', 'text-padding', UI.country > 1.3 ? 0 : 2);
   map.setLayoutProperty('city', 'text-size', 12 * UI.city); map.setLayoutProperty('town', 'text-size', 11 * UI.city);
-  for (const id of ['planes']) map.setLayoutProperty(id, 'icon-size', ['interpolate', ['linear'], ['zoom'], 2, ['*', .3 * P, ['get', 's']], 4, ['*', .5 * P, ['get', 's']], 6, ['*', .72 * P, ['get', 's']], 10, ['*', 1.05 * P, ['get', 's']]]);
+  for (const id of ['planes']) map.setLayoutProperty(id, 'icon-size', ['interpolate', ['linear'], ['zoom'], 0, ['*', .14 * P, ['get', 's']], 2, ['*', .3 * P, ['get', 's']], 4, ['*', .5 * P, ['get', 's']], 6, ['*', .72 * P, ['get', 's']], 10, ['*', 1.05 * P, ['get', 's']], 16, ['*', 1.7 * P, ['get', 's']]]);
   map.setLayoutProperty('plane-names', 'text-size', 11 * Math.sqrt(P));
 }
 const fc = (features = []) => ({ type: 'FeatureCollection', features });
@@ -140,6 +160,7 @@ const ready = Promise.all([new Promise(r => map.once('style.load', r)), fetch('d
   map.addLayer({ id: 'trails-x', type: 'line', source: 'trails', filter: ['==', ['get', 'c'], COL.changed], paint: { 'line-color': '#fff', 'line-width': 1, 'line-opacity': ['*', .85, ['get', 'o']], 'line-dasharray': [4, 6] } });
   map.addLayer({ id: 'sel', type: 'line', source: 'sel', paint: { 'line-color': '#ecc97e', 'line-width': 2, 'line-dasharray': [1.5, 2.5] } });
   map.addLayer({ id: 'rings', type: 'circle', source: 'rings', paint: { 'circle-radius': ['interpolate', ['linear'], ['zoom'], 3, 8, 8, 17], 'circle-color': ['get', 'c'], 'circle-opacity': .16, 'circle-stroke-color': ['get', 'c'], 'circle-stroke-width': 1.8 } });
+  map.addLayer({ id: 'sos', type: 'circle', source: 'rings', filter: ['==', ['get', 'sos'], 1], paint: { 'circle-radius': ['interpolate', ['linear'], ['zoom'], 3, 13, 8, 26], 'circle-opacity': 0, 'circle-stroke-color': COL.changed, 'circle-stroke-width': 3 } });
   map.addLayer({ id: 'ends', type: 'circle', source: 'ends', paint: { 'circle-radius': 5, 'circle-color': '#07121f', 'circle-stroke-color': '#ecc97e', 'circle-stroke-width': 2.5 } });
   map.addLayer({ id: 'ends-t', type: 'symbol', source: 'ends', layout: { 'text-field': ['get', 'l'], 'text-font': ['Noto Sans Regular'], 'text-size': 13, 'text-offset': [0, 1], 'text-anchor': 'top', 'text-allow-overlap': true }, paint: { 'text-color': '#ecc97e', 'text-halo-color': '#07121f', 'text-halo-width': 1.8 } });
   map.addLayer({ id: 'lead', type: 'line', source: 'lead', paint: { 'line-color': ['get', 'c'], 'line-width': 3, 'line-opacity': .8, 'line-dasharray': [1, 1.6] } });
@@ -151,7 +172,7 @@ const ready = Promise.all([new Promise(r => map.once('style.load', r)), fetch('d
   // השמות בשכבה נפרדת: אם הגופן של המפה לא נטען, המטוסים עדיין מופיעים
   map.addLayer({
     id: 'plane-names', type: 'symbol', source: 'planes',
-    layout: { 'text-field': ['step', ['zoom'], ['case', ['==', ['get', 'sel'], 1], ['get', 'l'], ''], 6.5, ['get', 'l']], 'text-font': ['Noto Sans Regular'], 'text-size': 11, 'text-offset': [0, 1.5], 'text-anchor': 'top', 'symbol-sort-key': ['-', 9, ['get', 'z']] },
+    layout: { 'text-field': ['step', ['zoom'], ['case', ['==', ['get', 'sel'], 1], ['get', 'l'], ''], 6.5, ['get', 'l'], 9, ['concat', ['get', 'l'], ['get', 'h']]], 'text-font': ['Noto Sans Regular'], 'text-size': 11, 'text-offset': [0, 1.5], 'text-anchor': 'top', 'symbol-sort-key': ['-', 9, ['get', 'z']] },
     paint: { 'text-color': '#e9eee9', 'text-halo-color': '#07121f', 'text-halo-width': 1.4, 'text-opacity': ['get', 'o'] },
   });
   applyUI();
@@ -183,10 +204,10 @@ function passes(p, skipKind) {
   if (a0 !== null && !(p.alt * .3048 >= a0)) return false; if (a1 !== null && !(p.alt !== null && p.alt * .3048 <= a1)) return false;
   if (s0 !== null && !(p.gs * 1.852 >= s0)) return false; if (c && p.country !== c) return false;
   if ($('#only-alert').checked && !maxLevel(p.hex)) return false;
-  return !F.q || (iata && iata.includes(p.cs)) || F.q.split(/\s+/).every(w => `${p.cs} ${p.reg} ${p.hex} ${p.type} ${p.desc} ${p.country} ${KINDS[p.kind]} ${p.sq}`.toLowerCase().includes(w));
+  return !F.q || (iata && iata.includes(p.cs)) || F.q.split(/\s+/).every(w => `${p.cs} ${p.reg} ${p.hex} ${p.type} ${p.desc} ${p.country} ${KINDS[p.kind]} ${ROLES[role(p)] || ''} ${p.sq}`.toLowerCase().includes(w));
 }
 let shown = [], iata = null, order = { sig: '', ids: [] };
-const feature = (p, q) => { const lv = maxLevel(p.hex), sel = p.hex === S.sel; return { type: 'Feature', geometry: { type: 'Point', coordinates: [q.lon, q.lat] }, properties: { hex: p.hex, i: p.kind + '-' + look(p), r: p.trk ?? 0, l: (q.est ? '≈ ' : '') + (p.cs || p.reg || p.hex), s: sel ? 1.45 : p.ground ? .75 : 1, z: sel ? 9 : lv * 2 + (look(p) !== 'other'), o: p.ghost ? .35 : L.focus && lv < 2 && !sel ? .16 : sel ? 1 : q.old ? .34 : q.est ? .64 : p.ground ? .6 : 1, sel: +sel } }; };
+const feature = (p, q) => { const lv = maxLevel(p.hex), sel = p.hex === S.sel; return { type: 'Feature', geometry: { type: 'Point', coordinates: [q.lon, q.lat] }, properties: { hex: p.hex, i: (role(p) || p.kind) + '-' + look(p), h: p.ground || p.alt === null ? '' : `\n${(p.alt * .0003048).toFixed(1)} ק"מ`, r: p.trk ?? 0, l: (q.est ? '≈ ' : '') + (p.cs || p.reg || p.hex), s: bulk(p) * (sel ? 1.45 : p.ground ? .75 : 1), z: sel ? 9 : lv * 2 + (look(p) !== 'other'), o: p.ghost ? .35 : L.focus && lv < 2 && !sel ? .16 : sel ? 1 : q.old ? .34 : q.est ? .64 : p.ground ? .6 : 1, sel: +sel } }; };
 const calm = matchMedia('(prefers-reduced-motion: reduce)'), move = mover(calm.matches ? 1 : undefined);
 let inView = 0, camAt = 0, drawnAt = 0, glide = 0; const filled = {}, fill = (id, list) => { if (list.length || filled[id]) src(id).setData(fc(list)); filled[id] = list.length; };
 /** מצייר את המטוסים במיקומם ברגע זה. רק מה שבתוך המסך וסביבו, ולכן אפשר לצייר לעיתים קרובות */
@@ -196,13 +217,15 @@ function drawPlanes() {
   for (const p of shown) {
     const sel = p.hex === S.sel; if (!sel && (p.lat > n + 3 || p.lat < s - 3 || (wide < 350 && (((p.lon - w + 3) % 360) + 360) % 360 > wide + 6))) continue;
     const q = sim ? { lat: p.lat, lon: p.lon } : move.at(p, now), f = feature(p, q), lv = maxLevel(p.hex); out.push(f); if (sel) me = [p, q];
-    if (sel || lv >= 2) rings.push({ type: 'Feature', geometry: f.geometry, properties: { c: lv >= 2 ? COL.changed : COL.other } });
+    const hot = !!p.em || /^7[567]00$/.test(p.sq || ''); if (sel || lv >= 2 || hot) rings.push({ type: 'Feature', geometry: f.geometry, properties: { sos: +hot, c: lv >= 2 ? COL.changed : COL.other } });
   }
   inView = out.length; drawnAt = now; glide = move.take(); src('planes').setData(fc(out)); fill('rings', rings);
   // הקטע מהקליטה האחרונה ועד המיקום המוערך, מקווקו
   fill('lead', me && !sim ? [{ type: 'Feature', properties: { c: me[0].kind === 'mil' ? COL.mil : isIsr(me[0]) ? COL.isr : COL.other }, geometry: { type: 'LineString', coordinates: [[me[0].lon, me[0].lat], [unwrap(me[0].lon, me[1].lon), me[1].lat]] } }] : []);
   if (S.follow && me && (sim || now - camAt > 950) && !map.isZooming?.()) { camAt = now; const to = sim ? me[1] : predict(me[0], now + 1000); map.easeTo({ center: [to.lon, to.lat], duration: sim ? 240 : 1000, easing: t => t, padding: followPad() }); }
 }
+// חירום (7500, 7600, 7700): טבעת אדומה מהבהבת, פחות מפעם בשנייה. עם תנועה מופחתת היא קבועה
+let blink = true; setInterval(() => { if (!calm.matches && !document.hidden && filled.rings && map.getLayer?.('sos')) map.setPaintProperty('sos', 'circle-stroke-opacity', (blink = !blink) ? 1 : .15); }, 700);
 /** לולאת הציור: מהירה כשמתקרבים, איטית כשרחוקים, ועוצרת כשהלשונית מוסתרת */
 function animate() {
   if (S.mode !== 'sim' && !document.hidden) drawPlanes();
@@ -453,10 +476,10 @@ function photo(p) {
   (async () => {
     const none = t => (el.innerHTML = `<div class="ph small">${t}</div>`);
     try {
-      const get = async u => { const r = await fetch(u); if (!r.ok) throw 0; return r.json(); }, direct = 'https://api.planespotters.net/pub/photos/hex/' + p.hex;
-      const j = await (proxyUrl() ? get(proxyUrl() + '/photo/' + p.hex).catch(() => get(direct)) : get(direct)), f = j.photos?.[0]; if (!f) return none('אין תמונה של המטוס הזה');
-      const src = f.thumbnail_large?.src || f.thumbnail?.src; if (!/^https:\/\//.test(src) || !/^https:\/\/www\.planespotters\.net\//.test(f.link)) return none('אין תמונה של המטוס הזה');
-      el.innerHTML = `<a href="${esc(f.link)}" target="_blank" rel="noopener"><img src="${esc(src)}" alt="תמונה של ${esc(p.reg || p.hex)}"></a><figcaption>צילום: <bdi>${esc(f.photographer)}</bdi>, planespotters.net</figcaption>`;
+      if (!proxyUrl()) return none('תמונות דורשות מתווך לנתונים חיים');
+      const r = await fetch(proxyUrl() + '/photo/' + p.hex); if (!r.ok) throw 0; const f = (await r.json()).photos?.[0]; if (!f) return none('אין תמונה של המטוס הזה');
+      const src = f.thumbnail_large?.src || f.thumbnail?.src, site = /^https:\/\/(?:www\.)?(planespotters\.net|airport-data\.com)\//.exec(f.link)?.[1]; if (!/^https:\/\//.test(src) || !site) return none('אין תמונה של המטוס הזה');
+      el.innerHTML = `<a href="${esc(f.link)}" target="_blank" rel="noopener"><img src="${esc(src)}" alt="תמונה של ${esc(p.reg || p.hex)}"></a><figcaption>צילום: <bdi>${esc(f.photographer)}</bdi>, ${site}</figcaption>`;
       el.querySelector('img').onerror = () => none('התמונה לא נטענה');
     } catch { none('התמונה לא זמינה כרגע'); setTimeout(() => photos.delete(p.hex), 120e3); }
   })();
@@ -468,7 +491,7 @@ function card() {
   const foc = document.activeElement?.id, top = el.scrollTop;
   const row = (h, v, x = '', t) => `<tr><th scope="row">${h}</th><td${t ? ' class="t"' : ''}>${v}${x ? `<small>${x}</small>` : ''}</td></tr>`, no = 'לא ידוע';
   morph(el, `<header><h2>${esc(p.cs || p.reg || p.hex)}</h2><button class="card-x" type="button" aria-label="סגירה">✕</button></header>
-  <p class="sub">${esc([p.desc || p.type, KINDS[p.kind], p.country].filter(Boolean).join(', '))}</p>${ev.map(e => `<p class="why l${e.level}">${esc(e.text)}</p>`).join('')}
+  <p class="sub">${esc([p.desc || p.type, KINDS[p.kind] + (role(p) ? ` (${ROLES[role(p)]})` : ''), p.country].filter(Boolean).join(', '))}</p>${ev.map(e => `<p class="why l${e.level}">${esc(e.text)}</p>`).join('')}
   ${S.mode !== 'sim' && (p.snap || Date.now() - p.t > FRESH) && !p.ground ? `<p class="est">${Date.now() - p.t > CAP ? `הנתון ישן, מ-${hhmm(p.t)}. המטוס כבר לא זז במפה, כי אי אפשר להעריך איפה הוא.` : `מיקום משוער: נקלט ${ago(Date.now() - p.t)}, ומצויר לפי המהירות והכיוון.`}</p>` : ''}
   ${legHtml(p)}
   <table class="data"><tbody>${row('גובה', p.ground ? 'על הקרקע' : p.alt === null ? no : `${nf(p.alt * M)} מ׳`, p.ground || p.alt === null ? '' : `${nf(p.alt)} רגל`)}${row('מהירות', p.gs === null ? no : `${nf(p.gs * KMH)} קמ"ש`, p.gs === null ? '' : `${nf(p.gs)} קשר`)}${row('מצב', p.ground ? 'על הקרקע' : vr, '', 1)}${row('כיוון', p.trk === null ? no : nf(p.trk) + '°')}${row('מעל', esc(countryAt(geo(), p.lat, p.lon) || 'ים'), '', 1)}${row('רישום', esc(p.reg || no))}${row('GPS', !p.adsb || p.nacp === null ? no : gpsBad(p) ? 'משובש' : 'תקין', '', 1)}${row('נקלט', S.mode === 'sim' ? 'הדמיה' : hhmm(p.t), p.snap ? 'נתון שמור' : '')}</tbody></table>
@@ -699,4 +722,5 @@ new URLSearchParams(location.search).has('sim') ? startSim() : (start(), locatio
 window.introReady?.();
 animate();
 setInterval(() => { if (S.mode !== 'sim' && !document.hidden) loadSnapshot(); }, 60e3);
-setInterval(status, 5000); addEventListener('resize', status);
+setInterval(status, 5000); addEventListener('resize', () => { status(); map.setMinZoom?.(minZoom()); });
+if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});

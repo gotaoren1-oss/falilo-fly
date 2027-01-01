@@ -6,7 +6,7 @@
 // גרסה 3.1: FlyItalyADSB כמקור ראשי כשיש מפתח, מטמון קצר, תקציב לפי מה שהמקור מדווח, וקצב מומלץ לדפדפן (X-Next).
 // סודות לא חובה: FLYITALY_KEY (המקור החי היציב), GITHUB_TOKEN (הפעלת האוסף), ADSBLOL_KEY (מכסה יומית כפולה). משתנה לא חובה: DATA_REPO.
 // משתנים: ALLOWED_ORIGIN, TELEGRAM_TOKEN (סוד), TELEGRAM_CHATS (לא חובה). הוראות ב-README.
-const VERSION = '3.1.0';
+const VERSION = '3.2.0';
 // Cloudflare מקבל כאן רק ייצוא של פונקציות. ייצוא של טקסט או אובייקט מונע את העלאת ה-Worker
 export const workerVersion = () => VERSION;
 export const alertOptions = () => OPTS;
@@ -92,11 +92,13 @@ export default {
       const res = reply(200, JSON.stringify(lastLeg(await r.json())), { 'Cache-Control': 'public, max-age=240' }); if (cache) ctx.waitUntil?.(cache.put(key, res.clone())); return res;
     }
     const ph = /^\/photo\/([0-9a-fA-F]{6})$/.exec(path);
-    if (ph) { // תמונות: planespotters.net מבקשים זיהוי ברור של האפליקציה. התמונה עצמה נטענת ישירות מהם
-      const site = /^https:/.test(env.ALLOWED_ORIGIN || '') ? env.ALLOWED_ORIGIN : url.origin;
-      const r = await fetch('https://api.planespotters.net/pub/photos/hex/' + ph[1], { headers: { 'User-Agent': `SkywatchMap/1.0 (+${site})` }, signal: AbortSignal.timeout(10000) }).catch(() => null);
-      if (!r?.ok) return reply(502, '{"error":"photo"}');
-      const res = reply(200, await r.text(), { 'Cache-Control': 'public, max-age=3600' }); if (cache) ctx.waitUntil?.(cache.put(key, res.clone())); return res;
+    if (ph) { // תמונות: קודם airport-data.com, ואם אין שם, planespotters.net. התמונה עצמה נטענת אצל הצופה ישירות מהם, עם שם הצלם וקישור
+      const site = /^https:/.test(env.ALLOWED_ORIGIN || '') ? env.ALLOWED_ORIGIN : url.origin, h = { headers: { 'User-Agent': `SkywatchMap/1.0 (+${site})` }, signal: AbortSignal.timeout(9000) }, none = '{"photos":[]}'; let body = null;
+      const a = await fetch(`https://airport-data.com/api/ac_thumb.json?m=${ph[1].toUpperCase()}&n=1`, h).catch(() => null), d = a && await a.json().catch(() => null), x = d?.data?.[0];
+      if (x?.image && x.link) body = JSON.stringify({ photos: [{ thumbnail: { src: String(x.image).replace(/^http:/, 'https:') }, link: String(x.link).replace(/^http:/, 'https:'), photographer: String(x.photographer || '') }] });
+      else { const r = await fetch('https://api.planespotters.net/pub/photos/hex/' + ph[1], h).catch(() => null); body = r?.ok ? await r.text() : d?.status === 404 ? none : null; }
+      if (!body) return reply(502, '{"error":"photo"}');
+      const res = reply(200, body, { 'Cache-Control': `public, max-age=${body === none ? 1800 : 21600}` }); if (cache) ctx.waitUntil?.(cache.put(key, res.clone())); return res;
     }
     // נתון חי: מטמון קצר, מעט פחות מהקצב המומלץ, כך שכל הצופים באותו אזור חולקים בקשה אחת. עותק נוסף נשמר 15 דקות ומוחזר, עם גילו, כשכל המקורות חסומים
     const oldKey = new Request(url.origin + '/last' + path), r = await flights(path, env);
