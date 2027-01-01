@@ -43,9 +43,15 @@ export function initMil(x) {
   const covered = z => { if (!D.cov || D.cov === 1) return true; const [w, s, e, n] = z.bb; return Object.keys(D.cov).some(k => { const [la, lo] = k.split(',').map(Number); return D.cov[k].n > 0 && la > s - 3 && la < n + 3 && lo > w - 3.5 && lo < e + 3.5; }); };
 
   /* ---------- לוויינים: המיקום מחושב בדפדפן ---------- */
+  // קודם הקובץ שהאוסף שמר. אם אין, ישירות מ-CelesTrak, ולא יותר מפעם ב-12 שעות לכל דפדפן
+  async function satData() {
+    try { const j = await getJson('satellites.json'); if (j?.list?.length && Date.now() - j.t < 4 * DAY) return j; } catch {}
+    const url = 'https://celestrak.org/NORAD/elements/gp.php?FORMAT=json&GROUP=', box = await caches?.open?.('skywatch-sat').catch(() => null), list = []; let t = Date.now();
+    for (const g of ['stations', 'resource', 'military']) { let r = await box?.match(url + g), at = +(r?.headers.get('x-at') || 0); if (!r || Date.now() - at > 12 * HOUR) { const n = await fetch(url + g); if (!n.ok) { if (!r) throw 0; } else { const b = await n.text(); at = Date.now(); r = new Response(b, { headers: { 'x-at': String(at) } }); await box?.put(url + g, r.clone()).catch(() => {}); } } t = Math.min(t, at); for (const o of await r.json()) list.push({ g, ...o }); } return { t, list };
+  }
   let sat = null, satT = 0; const G = { resource: 'צילום ומיפוי', military: 'צבאי', stations: 'תחנת חלל' };
   async function sats() {
-    if (!sat) { sat = 1; try { const [lib, j] = await Promise.all([import('../vendor/satellite.js'), getJson('satellites.json')]); sat = { lib, t: j.t, list: j.list.map(o => { try { return { n: o.OBJECT_NAME, g: o.g, id: o.NORAD_CAT_ID, r: lib.json2satrec(o) }; } catch { return null; } }).filter(Boolean) }; } catch { sat = null; L.sats = false; draw(); return x.toast('נתוני הלוויינים עוד לא נאספו. הם מגיעים פעם ביום'); } tickSat(); }
+    if (!sat) { sat = 1; try { const [lib, j] = await Promise.all([import('../vendor/satellite.js'), satData()]); sat = { lib, t: j.t, list: j.list.map(o => { try { return { n: o.OBJECT_NAME, g: o.g, id: o.NORAD_CAT_ID, r: lib.json2satrec(o) }; } catch { return null; } }).filter(Boolean) }; } catch { sat = null; L.sats = false; draw(); return x.toast('נתוני הלוויינים לא זמינים כרגע. אפשר לנסות שוב עוד מעט'); } tickSat(); }
   }
   const where = (s, d) => { const pv = sat.lib.propagate(s.r, d); if (!pv?.position) return null; const g = sat.lib.eciToGeodetic(pv.position, sat.lib.gstime(d)); return { lat: g.latitude * 180 / Math.PI, lon: g.longitude * 180 / Math.PI, h: g.height }; };
   function tickSat() { clearTimeout(satT); if (!L.sats || !sat?.list) return; if (!document.hidden && src('sats')) { const d = new Date(), out = []; for (const [i, s] of sat.list.entries()) { const p = where(s, d); if (p && isFinite(p.lat)) out.push({ type: 'Feature', geometry: { type: 'Point', coordinates: [p.lon, p.lat] }, properties: { n: s.n, g: s.g, i } }); } src('sats').setData(fc(out)); } satT = setTimeout(tickSat, 2000); }
