@@ -65,6 +65,8 @@ function flatMap() {
   const real = { getSource: () => undefined, getCanvas: () => cv, getCenter: () => c, getZoom: () => z, setZoom: v => { z = v; }, jumpTo: go, easeTo: go, fitBounds: b => go({ center: [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2] }), queryRenderedFeatures: () => [], getBounds: () => { const w = 360 / 2 ** z * 1.6, h = w * .55; return { getWest: () => c.lng - w / 2, getEast: () => c.lng + w / 2, getSouth: () => c.lat - h / 2, getNorth: () => c.lat + h / 2 }; }, touchZoomRotate: { disableRotation() {} }, once: (e, f) => { if (e === 'style.load') setTimeout(f); } };
   return new Proxy(real, { get: (t, k) => t[k] ?? (() => {}) });
 }
+// טלפון או טאבלט: פחות זיכרון, כדי שהדפדפן לא יסגור את הדף
+const PHONE = matchMedia('(pointer: coarse)').matches || innerWidth <= 800; if (PHONE && window.maplibregl) maplibregl.setWorkerCount?.(1);
 // הזום הרחוק ביותר מראה את כל העולם במסך אחד, גם בטלפון עומד. בלי זה הספרייה חותכת את העולם כדי למלא את הגובה
 const box0 = () => { const e = $('#map'); return [e.clientWidth || innerWidth, e.clientHeight || innerHeight]; }, minZoom = () => Math.max(-1.2, Math.log2(Math.min(...box0()) / 512) - .02);
 function keepInside(c, zoom) {
@@ -72,7 +74,7 @@ function keepInside(c, zoom) {
   return { center: new maplibregl.LngLat(c.lng, 360 / Math.PI * Math.atan(Math.exp((.5 - y) * 2 * Math.PI)) - 90), zoom: z };
 }
 const map = !hasGL ? flatMap() : new maplibregl.Map({
-  container: 'map', ...cfg.start, minZoom: minZoom(), maxZoom: 18, transformConstrain: keepInside, locale: { 'NavigationControl.ZoomIn': 'הגדלת המפה', 'NavigationControl.ZoomOut': 'הקטנת המפה', 'NavigationControl.ResetBearing': 'יישור המפה לצפון. גרירה עם כפתור ימני, או שתי אצבעות, מסובבת ומטה', 'AttributionControl.ToggleAttribution': 'מקורות המפה והנתונים', 'Map.Title': 'מפת מטוסים' }, attributionControl: false, maxPitch: 65,
+  container: 'map', ...cfg.start, minZoom: minZoom(), maxZoom: 18, transformConstrain: keepInside, locale: { 'NavigationControl.ZoomIn': 'הגדלת המפה', 'NavigationControl.ZoomOut': 'הקטנת המפה', 'NavigationControl.ResetBearing': 'יישור המפה לצפון. גרירה עם כפתור ימני, או שתי אצבעות, מסובבת ומטה', 'AttributionControl.ToggleAttribution': 'מקורות המפה והנתונים', 'Map.Title': 'מפת מטוסים' }, attributionControl: false, maxPitch: 65, ...(PHONE && { pixelRatio: Math.min(devicePixelRatio, 2), maxTileCacheSize: 12, maxTileCacheZoomLevels: 1, maxPitch: 55 }), fadeDuration: PHONE ? 0 : 300,
   style: {
     version: 8, glyphs: 'https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf',
     sources: { omt: { type: 'vector', url: 'https://tiles.openfreemap.org/planet' } },
@@ -130,6 +132,7 @@ function addIcons() {
   }
 }
 function applyUI() {
+  if (!alive()) return;
   const z = (a, b) => ['interpolate', ['linear'], ['zoom'], 0, a * .78, 2, a, 6, b], P = UI.plane;
   map.setLayoutProperty('country', 'text-size', z(12 * UI.country, 17 * UI.country)); map.setLayoutProperty('country', 'text-padding', UI.country > 1.3 ? 0 : 2);
   map.setLayoutProperty('city', 'text-size', 12 * UI.city); map.setLayoutProperty('town', 'text-size', 11 * UI.city);
@@ -137,7 +140,9 @@ function applyUI() {
   map.setLayoutProperty('plane-names', 'text-size', 11 * Math.sqrt(P));
 }
 const fc = (features = []) => ({ type: 'FeatureCollection', features });
-const src = id => map.getSource(id);
+// הטלפון לוקח לפעמים את הגרפיקה מהדף (נעילת מסך, אפליקציה אחרת). עד שהיא חוזרת אין למפה סגנון, וכל פנייה אליו זורקת שגיאה
+const alive = () => !hasGL || !!map.style; const src = id => (alive() ? map.getSource(id) : undefined);
+if (hasGL) map.on('webglcontextrestored', () => { const again = () => { for (const k in filled) filled[k] = 1; if (mil) mil.D.drawn = mil.D.hunt = ''; if (src('planes')) { applyUI(); drawLayers(); renderPlanes(); } }; setTimeout(again, 300); setTimeout(again, 2000); });
 const box = (la, lo, s) => ({ type: 'Polygon', coordinates: [[[lo, la], [lo + s, la], [lo + s, la + s], [lo, la + s], [lo, la]]] });
 
 const ready = Promise.all([new Promise(r => map.once('style.load', r)), fetch('data/zones.json').then(r => { if (!r.ok) throw 0; return r.json(); }).catch(() => { S.zoneErr = true; return { type: 'FeatureCollection', features: [] }; }), fetch('data/world.json').then(r => { if (!r.ok) throw 0; return r.json(); }).catch(() => ({ type: 'FeatureCollection', features: [] }))]).then(([, z, w]) => {
@@ -197,7 +202,7 @@ const ready = Promise.all([new Promise(r => map.once('style.load', r)), fetch('d
 const say = t => { const el = $('#live'); if (el.textContent !== t) el.textContent = t; };
 function notice() {
   const m = [S.zoneErr && 'קובץ המדינות לא נטען, ולכן ניתוח המרחב האווירי כבוי. רענון הדף אמור לפתור.', S.mapErr && 'רקע המפה לא נטען, ומוצגת מפה פשוטה. המטוסים עדיין מתעדכנים.', S.mode === 'live' && dark() && `${S.liveErr || 'המקור החי לא עונה'}.${S.lastLive ? ` נתון חי אחרון ${since(S.lastLive)}.` : ''}${snapN() ? ` המטוסים זזים לפי הערכה, מנתונים שנאספו ב-${hhmm(S.snapT)}.` : ''}`, S.mode === 'snap' && S.snapT && Date.now() - S.snapT > 45 * 60e3 && `הנתונים לא התעדכנו ${ago(Date.now() - S.snapT).replace('לפני ', 'כבר ')}. ייתכן שהאוסף ב-GitHub נעצר.`].filter(Boolean).join(' ');
-  const el = $('#notice'); if (el.textContent !== m) el.textContent = m; el.hidden = !m;
+  const el = $('#notice'); if (el.textContent !== m) el.textContent = m; el.hidden = !m; el.classList.toggle('soft', !!m && !S.zoneErr && !S.mapErr && S.planes.size > 0);
 }
 
 /* ================= סינון וציור ================= */
@@ -213,7 +218,8 @@ function passes(p, skipKind) {
   return !F.q || (iata && iata.includes(p.cs)) || F.q.split(/\s+/).every(w => `${p.cs} ${p.reg} ${p.hex} ${p.type} ${p.desc} ${p.country} ${KINDS[p.kind]} ${ROLES[role(p)] || ''} ${p.sq}`.toLowerCase().includes(w));
 }
 let shown = [], iata = null, order = { sig: '', ids: [] };
-const feature = (p, q) => { const lv = maxLevel(p.hex), sel = p.hex === S.sel, k = role(p) || p.kind, hi = map.getZoom() < 5.8 || p.ground || !(p.alt > 500) ? 0 : 3 + Math.min(40, p.alt / 1000) * .5, a = (p.trk ?? 0) * Math.PI / 180; return { type: 'Feature', geometry: { type: 'Point', coordinates: [q.lon, q.lat] }, properties: { hex: p.hex, i: k + '-' + look(p), c: p.kind === 'mil' ? COL.mil : isIsr(p) ? COL.isr : COL.other, ...(hi && { sh: k + '-shade', so: [hi * (Math.cos(a) + Math.sin(a)), hi * (Math.cos(a) - Math.sin(a))], sa: .5 - Math.min(40, p.alt / 1000) * .008 }), h: p.ground || p.alt === null ? '' : `\n${(p.alt * .0003048).toFixed(1)} ק"מ`, r: p.trk ?? 0, l: (q.est ? '≈ ' : '') + (p.cs || p.reg || p.hex), s: bulk(p) * (sel ? 1.45 : p.ground ? .75 : 1), z: sel ? 9 : lv * 2 + (look(p) !== 'other'), o: p.ghost ? .35 : L.focus && lv < 2 && !sel ? .16 : sel ? 1 : q.old ? .34 : q.est ? .64 : p.ground ? .6 : 1, sel: +sel } }; };
+const feature = (p, q) => { if (map.getZoom() < 3.1 && p.hex !== S.sel) return { type: 'Feature', geometry: { type: 'Point', coordinates: [Math.round(q.lon * 100) / 100, Math.round(q.lat * 100) / 100] }, properties: { hex: p.hex, z: 0, c: p.kind === 'mil' ? COL.mil : isIsr(p) ? COL.isr : COL.other, o: q.old ? .34 : q.est ? .64 : 1 } }; // במבט רחוק מצוירות רק נקודות, ולכן מספיק המינימום
+  const lv = maxLevel(p.hex), sel = p.hex === S.sel, k = role(p) || p.kind, hi = map.getZoom() < 5.8 || p.ground || !(p.alt > 500) ? 0 : 3 + Math.min(40, p.alt / 1000) * .5, a = (p.trk ?? 0) * Math.PI / 180; return { type: 'Feature', geometry: { type: 'Point', coordinates: [q.lon, q.lat] }, properties: { hex: p.hex, i: k + '-' + look(p), c: p.kind === 'mil' ? COL.mil : isIsr(p) ? COL.isr : COL.other, ...(hi && { sh: k + '-shade', so: [hi * (Math.cos(a) + Math.sin(a)), hi * (Math.cos(a) - Math.sin(a))], sa: .5 - Math.min(40, p.alt / 1000) * .008 }), h: p.ground || p.alt === null ? '' : `\n${(p.alt * .0003048).toFixed(1)} ק"מ`, r: p.trk ?? 0, l: (q.est ? '≈ ' : '') + (p.cs || p.reg || p.hex), s: bulk(p) * (sel ? 1.45 : p.ground ? .75 : 1), z: sel ? 9 : lv * 2 + (look(p) !== 'other'), o: p.ghost ? .35 : L.focus && lv < 2 && !sel ? .16 : sel ? 1 : q.old ? .34 : q.est ? .64 : p.ground ? .6 : 1, sel: +sel } }; };
 const calm = matchMedia('(prefers-reduced-motion: reduce)'), move = mover(calm.matches ? 1 : undefined);
 let inView = 0, camAt = 0, drawnAt = 0, glide = 0; const filled = {}, fill = (id, list) => { if (list.length || filled[id]) src(id).setData(fc(list)); filled[id] = list.length; };
 /** מצייר את המטוסים במיקומם ברגע זה. רק מה שבתוך המסך וסביבו, ולכן אפשר לצייר לעיתים קרובות */
@@ -231,12 +237,13 @@ function drawPlanes() {
   if (S.follow && me && (sim || now - camAt > 950) && !map.isZooming?.()) { camAt = now; const to = sim ? me[1] : predict(me[0], now + 1000); map.easeTo({ center: [to.lon, to.lat], duration: sim ? 240 : 1000, easing: t => t, padding: followPad() }); }
 }
 // חירום (7500, 7600, 7700): טבעת אדומה מהבהבת, פחות מפעם בשנייה. עם תנועה מופחתת היא קבועה
-let blink = true, hotNow = false; setInterval(() => { if (!calm.matches && !document.hidden && hotNow && map.getLayer?.('sos')) map.setPaintProperty('sos', 'circle-stroke-opacity', (blink = !blink) ? 1 : .15); }, 700);
+let blink = true, hotNow = false; setInterval(() => { if (!calm.matches && !document.hidden && hotNow && alive() && map.getLayer?.('sos')) map.setPaintProperty('sos', 'circle-stroke-opacity', (blink = !blink) ? 1 : .15); }, 700);
 /** לולאת הציור: מהירה כשמתקרבים, איטית כשרחוקים, ועוצרת כשהלשונית מוסתרת */
 function animate() {
-  if (S.mode !== 'sim' && !document.hidden) drawPlanes();
+  try { if (S.mode !== 'sim' && !document.hidden) drawPlanes(); } catch (e) { console.warn('draw', e); } // שגיאה בציור אחד לא עוצרת את התנועה
   setTimeout(() => (document.hidden ? animate() : requestAnimationFrame(animate)), document.hidden ? 1000 : frameEvery(map.getZoom(), map.getCenter().lat, inView, glide, calm.matches));
 }
+if (PHONE) { let tall = null; const houses = () => { const v = map.getPitch?.() > 12 && map.getZoom() >= 14.5; if (v !== tall && map.getLayer?.('houses')) map.setLayoutProperty('houses', 'visibility', (tall = v) ? 'visible' : 'none'); }; ready.then(houses); map.on('moveend', houses); }
 map.on('move', () => { if (S.mode !== 'sim' && Date.now() - drawnAt > 200 && !S.follow) drawPlanes(); });
 const followPad = () => (innerWidth <= 800 ? { top: 50, bottom: innerHeight * .4, left: 0, right: 0 } : { top: 0, bottom: 0, left: 320, right: 0 });
 function drawLines() {
@@ -387,7 +394,7 @@ function renderLog() {
 const snapN = () => { for (const p of S.planes.values()) if (p.snap) return true; return false; };
 const since = t => { const x = Math.max(0, Math.round((Date.now() - t) / 1000)); return x < 60 ? `לפני ${x} שניות` : ago(x * 1000); };
 /** אין נתון חי: המקור דיווח על תקלה, או ששותקים יותר מדקה */
-let began = Date.now(); const dark = () => !!S.liveErr || Date.now() - (S.lastLive || began) > Math.max(60e3, S.ttl || 0);
+let began = Date.now(); const quiet = () => Date.now() - (S.lastLive || began), dark = () => (S.liveErr ? quiet() > (!S.lastLive ? 12e3 : S.busy ? 60e3 : 25e3) : quiet() > Math.max(60e3, S.ttl || 0)) /* חסימה של כמה שניות לא מוצגת כתקלה: המטוסים ממשיכים לזוז לפי הערכה */;
 /** כמה מטוסים חיים וכמה משוערים, בכל המפה */
 const tally = () => { const now = Date.now(); let live = 0, est = 0; for (const p of S.planes.values()) p.snap || now - p.t > FRESH ? est++ : live++; return { live, est }; };
 function status() {
@@ -396,7 +403,7 @@ function status() {
   if (S.mode === 'sim') return set('sim', 'הדמיה');
   if (S.mode === 'live') {
     const n = tally(), tail = `חיים: ${nf(n.live)}, משוערים: ${nf(n.est)}`, age = $('#age'); el.title = `${tail}. לחיצה מציגה פרטים`; if (age) age.textContent = `${tail}. ${S.lastLive ? `נתון חי ${since(S.lastLive)}${S.src ? `, ${S.src}` : ''}` : 'עוד לא התקבל נתון חי'}`;
-    if (!S.lastLive && !S.liveErr) return set('snap', snapN() ? `נאסף ${ago(Date.now() - S.snapT)}, מתחבר` : 'מתחבר');
+    if (!S.lastLive && !dark()) return set('snap', snapN() ? `נאסף ${ago(Date.now() - S.snapT)}, מתחבר` : 'מתחבר');
     if (dark()) return snapN() ? set('snap', `משוער, נאסף ${ago(Date.now() - S.snapT)}`) : set('err', S.liveErr || 'אין נתון חי');
     return set('live', innerWidth < 1100 ? `חי: ${nf(n.live)}, ≈ ${nf(n.est)}` : `חי, ${tail}`);
   }
@@ -573,7 +580,7 @@ function refresh() { status(); renderPlanes(); renderAir(); renderRisk(); render
 
 function circles() {
   const b = map.getBounds(), c = map.getCenter(), s = Math.max(-80, b.getSouth()), n = Math.min(80, b.getNorth()), w = b.getWest(), e = b.getEast();
-  const r = dist(c.lat, c.lng, n, e); if (r <= 250) return { list: [[c.lat, c.lng, Math.max(20, Math.ceil(r))]], all: true };
+  const r = dist(c.lat, c.lng, n, e); if (r <= 250) return { list: [r <= 200 ? [Math.round(c.lat), Math.round(c.lng), 250] : [c.lat, c.lng, 250]], all: true }; // מרכז מעוגל: כל המכשירים שמסתכלים על אותו אזור חולקים בקשה אחת
   const out = [], rows = Math.max(1, Math.ceil((n - s) * 60 / 350));
   for (let i = 0; i < rows; i++) { const la = s + (n - s) * (i + .5) / rows, wid = (e - w) * 60 * Math.cos(la * Math.PI / 180), cols = Math.max(1, Math.ceil(wid / 350)); for (let j = 0; j < cols; j++) out.push([la, w + (e - w) * (j + .5) / cols, 250]); }
   out.sort((x, y) => dist(c.lat, c.lng, x[0], x[1]) - dist(c.lat, c.lng, y[0], y[1])); return { list: out.slice(0, 14), all: out.length <= 14 };
@@ -588,12 +595,14 @@ setInterval(() => { if (S.mode === 'live') prune(); }, 60e3);
 let gen = 0;
 let gate = Promise.resolve();
 // מתווך מרוחק חולק כתובת עם אתרים אחרים, ולכן שואלים אותו לאט. חסימה מאטה עוד, והצלחות מחזירות לקצב הרגיל
-const remote = () => /^https?:/.test(proxyUrl()), PACE = { min: 5000, now: 5000 }, pace = () => (remote() ? PACE.now : 1300), many = () => (remote() ? Math.max(4000, pace() * .8) : pace()); // המתווך אומר כל כמה זמן מותר לשאול, לפי המקור הפעיל (X-Next)
+const remote = () => /^https?:/.test(proxyUrl()), PACE = { min: 5000, now: 5000 }, pace = () => (remote() ? PACE.now : 1300), many = () => (remote() ? Math.max(6000, pace()) : pace()); // המתווך אומר כל כמה זמן מותר לשאול, לפי המקור הפעיל (X-Next)
 const ttl = p => (p.kind === 'mil' ? Math.max(S.ttl || 75e3, 260e3) : S.ttl || 75e3), OLD = 90 * 60e3;
 async function api(path) { const turn = gate; let free; gate = new Promise(r => (free = r)); await turn; setTimeout(free, remote() ? 1200 : 1150); const r = await fetch(proxyUrl() + path); if (!r.ok) { if (r.status === 429) PACE.now = Math.min(30e3, PACE.now * 1.6); throw Object.assign(new Error(r.status), { status: r.status }); } const next = +r.headers.get('X-Next'); if (next) PACE.min = Math.min(60, Math.max(4, next)) * 1000; PACE.now = PACE.now > PACE.min ? Math.max(PACE.min, PACE.now * .8) : PACE.min; const j = await r.json(), ac = j.ac || []; ac.stale = +(r.headers.get('X-Stale') || 0); ac.src = r.headers.get('X-Source') || ''; if (ac.src) S.src = ac.src; ac.at = typeof j.now === 'number' && j.now > 1e12 ? Math.min(Date.now(), j.now) : Date.now(); return ac; }
 let farAt = 0;
 // ל-FlyItalyADSB פחות מקלטים באזור, ולכן מטוס שהאיסוף ראה והוא לא, נשאר כמשוער ולא נמחק
 const thin = s => /italy/i.test(s || '');
+// לולאה שנפלה על שגיאה לא צפויה מתחילה שוב לבד
+const steady = loop => { const live = loop === liveLoop, my = gen + (live ? 1 : 0); loop().catch(e => { console.warn('loop', e); setTimeout(() => { if (S.mode !== 'live' || gen !== my) return; steady(loop); if (live) steady(milLoop); }, 4000); }); };
 async function liveLoop() {
   const my = ++gen; let fails = 0;
   while (my === gen && S.mode === 'live') {
@@ -606,10 +615,10 @@ async function liveLoop() {
         // תשובה חיה מחליפה את תמונת המצב השמורה באזור הזה
         for (const [h, p] of S.planes) if (p.snap && !ac.stale && now - p.t < CAP * 6 && dist(la, lo, p.lat, p.lon) < r && !(thin(ac.src) && now - p.t < CAP)) { S.planes.delete(h); S.flags.delete(h); }
         for (const a of ac) { const p = normalize(a, ac.at); if (p && ac.stale > 20) { const had = S.planes.get(p.hex); if (!had || had.t < p.t) { p.snap = true; S.planes.set(p.hex, p); } continue; } if (p && now - p.t < 120e3) { p.got = now; put(p); flag(p); } }
-        S.lastLive = Math.max(S.lastLive || 0, now - ac.stale * 1000); S.liveErr = ac.stale > 60 ? 'המקור החי עמוס, ננסה שוב אוטומטית' : ''; fails = 0;
-      } catch (e) { if (my !== gen) return; fails++; if (fails > 1 || e.status === 429) S.liveErr = e.status === 429 ? 'המקור החי עמוס, ננסה שוב אוטומטית' : 'אין חיבור למקור החי'; refresh(); await sleep((e.status === 429 && remote() ? Math.min(60e3, 10e3 * 2 ** (fails - 1)) : Math.min(30e3, 2000 * 2 ** fails)) * (.8 + Math.random() * .4)); /* אקראיות קטנה, כדי שכל הצופים לא יחזרו באותו רגע */ }
+        S.lastLive = Math.max(S.lastLive || 0, now - ac.stale * 1000); S.liveErr = ac.stale > 60 ? 'המקור החי בהפסקה קצרה' : ''; fails = 0;
+      } catch (e) { if (my !== gen) return; fails++; S.busy = e.status === 429; if (fails > 1 || e.status === 429) S.liveErr = e.status === 429 ? 'המקור החי בהפסקה קצרה' : 'אין חיבור למקור החי'; refresh(); await sleep((e.status === 429 && remote() ? Math.min(60e3, 10e3 * 2 ** (fails - 1)) : Math.min(30e3, 2000 * 2 ** fails)) * (.8 + Math.random() * .4)); /* אקראיות קטנה, כדי שכל הצופים לא יחזרו באותו רגע */ }
       const far = [...W.keys()].filter(h => /^[0-9a-f]{6}$/.test(h) && Date.now() - (S.planes.get(h)?.got || 0) > 60e3).slice(0, 20); if (far.length && !S.liveErr && Date.now() - farAt > 60e3) { farAt = Date.now(); try { const ac = await api('/hex/' + far.join(',')); if (my !== gen) return; for (const a of ac) { const p = normalize(a, ac.at); if (p) { p.got = Date.now(); put(p); flag(p); } } } catch {} }
-      const sp = selected(); if (sp && !S.liveErr && Date.now() - (sp.got || 0) > (S.follow ? 10e3 : 20e3)) try { const now = Date.now(), p = (await api('/hex/' + sp.hex)).map(a => normalize(a, now)).find(Boolean); if (my !== gen) return; if (p) { p.got = now; put(p); flag(p); } } catch {}
+      const sp = selected(); if (sp && !S.liveErr && Date.now() - (sp.got || 0) > (S.follow ? 10e3 : 30e3)) try { const now = Date.now(), p = (await api('/hex/' + sp.hex)).map(a => normalize(a, now)).find(Boolean); if (my !== gen) return; if (p) { p.got = now; put(p); flag(p); } } catch {}
       S.ttl = Math.max(75e3, list.length * (many() + 1500) * 1.5 + 30e3); const T = Date.now();
       // מטוס שנעלם מאזור שמתעדכן נמחק. מטוס מחוץ לאזור, או כשהמקור חסום, ממשיך כמשוער
       for (const [h, p] of S.planes) { if (T - p.t > OLD) { S.planes.delete(h); S.flags.delete(h); } else if (!p.snap && T - (p.got || 0) > ttl(p)) { if (!S.liveErr && list.some(([a, o, r]) => dist(a, o, p.lat, p.lon) < r * .9)) { S.planes.delete(h); S.flags.delete(h); } else p.snap = true; } }
@@ -617,7 +626,7 @@ async function liveLoop() {
       compare(); for (const h of S.cmp.dev.keys()) flag(S.planes.get(h));
       S.air = mergeRoutes(assessZones(S.zones, S.runs), S.cmp); renderAir();
       status(); renderPlanes(); renderLog(); checkWatches(); if (S.sel) card(); if (L.gps) drawLayers();
-      await sleep(list.length === 1 ? pace() : all ? many() : Math.max(10e3, many())); // במבט עולמי התנועה קטנה מפיקסל, והנתונים מהאיסוף מספיקים
+      await sleep(list.length === 1 ? Math.max(pace(), remote() && !S.follow ? 8000 : 0) : all ? many() : Math.max(10e3, many())); // במבט עולמי התנועה קטנה מפיקסל, והנתונים מהאיסוף מספיקים
       if (key !== map.getCenter().toString() + map.getZoom()) break;
     }
   }
@@ -626,7 +635,7 @@ async function milLoop() {
   const my = gen;
   while (my === gen && S.mode === 'live') {
     if (!document.hidden) try { const ac = await api('/mil'), now = Date.now(); if (my !== gen) return; for (const a of ac) { const p = normalize(a, ac.at); if (p && now - p.t < 120e3) { p.got = now; put(p); flag(p); } } renderPlanes(); } catch {}
-    await sleep(remote() ? Math.max(60e3, PACE.min * 6) : 30e3);
+    await sleep(remote() ? Math.max(90e3, PACE.min * 6) : 30e3);
   }
 }
 async function worldSearch() {
@@ -650,7 +659,7 @@ function start() {
   S.follow = false; S.axes = []; S.axisSel = null; axesAt = 0;
   clearInterval(simTimer); S.sim = null; $('#sim').hidden = true; gen++;
   Object.assign(S, { planes: new Map(), trails: {}, events: [], runs: [], grid: null, routes: {}, cmp: { dev: new Map(), avoid: {}, via: {}, checked: 0 }, prevLevels: null, seeded: 0, trace: new Map(), snapT: 0, air: { zones: [] }, sel: null, liveErr: '', lastLive: 0 }); S.flags.clear();
-  began = Date.now(); S.mode = proxyUrl() ? 'live' : 'snap'; card(); refresh(); loadSnapshot(); if (S.mode === 'live') { liveLoop(); milLoop(); } loadBot();
+  began = Date.now(); S.mode = proxyUrl() ? 'live' : 'snap'; card(); refresh(); loadSnapshot(); if (S.mode === 'live') { steady(liveLoop); steady(milLoop); } loadBot();
 }
 function startSim() {
   gen++; clearInterval(simTimer); S.follow = false; S.axes = []; S.axisSel = null; axesAt = 0; S.mode = 'sim'; status();

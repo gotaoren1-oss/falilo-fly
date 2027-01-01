@@ -117,6 +117,18 @@ test('מתווך מרוחק חסום (429): מוצגים הנתונים השמו
   await open(page, '/', { seed: true }); await tab(page, 'planes'); await expect(page.locator('#count')).toContainText('80', { timeout: 20000 }); await page.waitForTimeout(20000); expect(calls).toBeLessThan(8); await expect(page.locator('#status')).toContainText('נאסף'); await expect(page.locator('#notice')).toContainText('שנאספו ב-'); await expect(page.locator('#count')).toContainText('80');
   open_ = true; await expect(page.locator('#status')).toContainText('חי', { timeout: 70000 }); await page.fill('#q', 'THY1'); await expect(page.locator('#list')).toContainText('THY1'); expect(bad).toEqual([]);
 });
+test('עומס רגעי במקור (429): בלי הודעה אדומה, המטוסים נשארים וזזים', async ({ page }) => {
+  test.setTimeout(150000); const bad = watch(page, [/429/]); let up = true, blocked = 0; await open(page); await page.route('**/api/point/**', r => up ? r.fallback() : (blocked++, r.fulfill({ status: 429, json: {} }))); await loaded(page); await page.waitForTimeout(3000);
+  const n = await page.evaluate(() => window.skywatch.S.planes.size); up = false; await expect.poll(() => blocked, { timeout: 30000 }).toBeGreaterThan(0);
+  for (let i = 0; i < 12; i++) { await page.waitForTimeout(1500); expect(await page.locator('#notice').isHidden()).toBe(true); } expect(await page.evaluate(() => window.skywatch.S.planes.size)).toBeGreaterThan(n * .8);
+  await expect(page.locator('#notice')).toBeVisible({ timeout: 70000 }); await expect(page.locator('#notice')).toHaveClass(/soft/); expect(await axe(page)).toEqual([]); up = true; await expect(page.locator('#notice')).toBeHidden({ timeout: 75000 }); expect(bad).toEqual([]);
+});
+test('הטלפון לוקח את הגרפיקה ומחזיר: המפה חוזרת לבד בלי שגיאה', async ({ page }) => {
+  const bad = watch(page, [/context/i]); await page.setViewportSize({ width: 390, height: 844 }); await open(page); await loaded(page); await page.waitForFunction(() => window.skywatch.map.loaded(), null, { timeout: 30000 });
+  const has = await page.evaluate(() => { const c = window.skywatch.map.getCanvas(), g = c.getContext('webgl2') || c.getContext('webgl'); window.__x = g?.getExtension('WEBGL_lose_context'); window.__x?.loseContext(); return !!window.__x; }); test.skip(!has, 'אין הרחבה להדמיית אובדן גרפיקה');
+  await page.waitForTimeout(3000); await page.locator('#tab-planes').click(); await page.evaluate(() => window.__x.restoreContext());
+  await expect.poll(() => page.evaluate(() => { const m = window.skywatch.map; return m.style && m.getLayer('planes') ? m.querySourceFeatures('planes').length : 0; }), { timeout: 20000 }).toBeGreaterThan(5); expect(bad).toEqual([]);
+});
 test('מצב המערכת: גרסה, שעון, מקורות וגיל נתון', async ({ page }) => {
   const bad = watch(page); await page.setViewportSize({ width: 390, height: 844 }); await open(page); await loaded(page); await page.locator('#gear').click(); const h = page.locator('#health');
   await expect(h).toContainText('זהה למאגר'); await expect(h).toContainText('נתון אחרון לפני 4 דקות'); await expect(h).toContainText('60 בקשות היום מתוך 500'); await expect(h.locator('li', { hasText: 'adsb.lol' }).locator('i')).toHaveText('תקלה'); expect(await noOverflow(page)).toEqual([]); await h.scrollIntoViewIfNeeded(); await page.screenshot({ path: `e2e/shots/${test.info().project.name}-health.png` }); expect(bad).toEqual([]);

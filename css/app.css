@@ -133,3 +133,6 @@ body.open{--pw:360px}#map{inset:var(--top) var(--pw) 0 0}
 @media(max-width:1000px) and (orientation:landscape) and (max-height:500px){#nav{max-width:calc(100vw - 350px)}#bar{overflow:hidden}}
 @media(max-width:800px) and (orientation:portrait){.tabs button{flex-shrink:1;min-width:0}}
 @media(max-width:1000px) and (orientation:landscape) and (max-height:500px){#layers{max-width:calc(100vw - 16px)}}
+
+/* יש מטוסים על המפה, ולכן זו הודעת מידע ולא תקלה */
+#notice.soft{background:var(--panel);color:var(--ink);border:1px solid var(--line);box-shadow:none}

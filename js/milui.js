@@ -6,7 +6,7 @@ import { heOf } from './country.js';
 const HOUR = 3600e3, DAY = 86400e3, MIN = 60e3;
 export function initMil(x) {
   const { $, S, L, map, esc, nf, hhmm, ago, getJson, select, COL, fc, project2, show, tabs, say } = x, D = { ix: null, M: null, X: null, cov: null, sat: null, T: [], open: new Set() };
-  const src = id => map.getSource?.(id), live = () => S.mode !== 'sim', milNow = () => [...S.planes.values()].filter(p => p.kind === 'mil');
+  const src = id => (map.style === null || (map.style === undefined && map.getCanvasContainer?.()) ? undefined : map.getSource?.(id)), live = () => S.mode !== 'sim', milNow = () => [...S.planes.values()].filter(p => p.kind === 'mil');
   const link = (u, t) => `<a href="${esc(u)}" target="_blank" rel="noopener">${esc(t)}</a>`, name = h => { const p = S.planes.get(h), a = D.M?.ac?.[h]; return p?.cs || a?.cs || p?.reg || a?.reg || h; };
   const fly = (lat, lon, zoom = 7) => { if (innerWidth < 1200) show(null); map.easeTo({ center: [lon, lat], zoom: Math.max(map.getZoom(), zoom), duration: 900 }); };
 
