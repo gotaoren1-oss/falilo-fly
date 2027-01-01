@@ -21,7 +21,7 @@ export function role(p) {
   if (p.kind !== 'mil') return ''; const t = p.type || '';
   if (p.cat === 'A7' || HELI.test(t) || /^(V22|CH|AH)/.test(t)) return 'heli';
   if (p.cat === 'B6' || /^(Q[1-9]|MQ|RQ|HRON|TB2|ANKA)/.test(t)) return 'drone';
-  if (/^(K35|K46|KC|KE3|DC10|A332|A310)/.test(t)) return 'tanker'; // בצבא, איירבוס 330 ו-310 משמשים בעיקר לתדלוק
+  if (/^(K35|K46|KC|KE3|DC10|A332|A310|B762|B767)/.test(t)) return 'tanker'; // בצבא, איירבוס 330 ו-310 משמשים בעיקר לתדלוק
   if (/^(E3|E6|E7|E737|E8|E2|R135|RC|P8|P3|U2|EP3|E11|ATLA)/.test(t) || (/^(GLF|GL[57]T|GLEX|CL60)/.test(t) && p.country === 'ישראל')) return 'isr';
   if (/^(F1[4568]|F22|F35|FA18|F4|F5|EUFI|RFAL|MIR|SB39|TOR|A10|HAWK|HUNT|T38|M346|MG\d|SU[2-5]|JF17|L39|L159|ALPH|HARR|AV8)/.test(t)) return 'fighter';
   if (/^(C17|C130|C30J|C5|C2$|C27|C160|C295|CN35|A400|IL76|AN|Y8|Y20|E390|C12|C40|BE20|B7|A3)/.test(t)) return 'lift';
@@ -32,7 +32,7 @@ export const bulk = p => ({ A1: .74, A2: .86, A3: 1, A4: 1.12, A5: 1.3, A7: .9, 
 const num = v => (typeof v === 'number' && isFinite(v) ? v : null);
 export function normalize(a, now = Date.now()) {
   const lat = num(a.lat), lon = num(a.lon);
-  if (lat === null || lon === null || /^C/.test(a.category || '')) return null;
+  if (lat === null || lon === null || /^C/.test(a.category || '') || /^(TWR|GND|SERV)$/.test(a.t || '')) return null; // רכבים ומגדלים אינם מטוסים
   const p = {
     hex: String(a.hex || '').toLowerCase(), cs: String(a.flight || '').trim(), reg: String(a.r || ''), type: String(a.t || ''),
     desc: String(a.desc || ''), lat, lon, ground: a.alt_baro === 'ground', alt: a.alt_baro === 'ground' ? 0 : num(a.alt_baro) ?? num(a.alt_geom),

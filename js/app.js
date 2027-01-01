@@ -568,7 +568,7 @@ setInterval(() => { if (S.mode === 'live') prune(); }, 60e3);
 let gen = 0;
 let gate = Promise.resolve();
 // מתווך מרוחק חולק כתובת עם אתרים אחרים, ולכן שואלים אותו לאט. חסימה מאטה עוד, והצלחות מחזירות לקצב הרגיל
-const remote = () => /^https?:/.test(proxyUrl()), PACE = { min: 5000, now: 5000 }, pace = () => (remote() ? PACE.now : 1300), many = () => (remote() ? Math.max(2500, pace() / 2) : pace()); // המתווך אומר כל כמה זמן מותר לשאול, לפי המקור הפעיל (X-Next)
+const remote = () => /^https?:/.test(proxyUrl()), PACE = { min: 5000, now: 5000 }, pace = () => (remote() ? PACE.now : 1300), many = () => (remote() ? Math.max(4000, pace() * .8) : pace()); // המתווך אומר כל כמה זמן מותר לשאול, לפי המקור הפעיל (X-Next)
 const ttl = p => (p.kind === 'mil' ? Math.max(S.ttl || 75e3, 260e3) : S.ttl || 75e3), OLD = 90 * 60e3;
 async function api(path) { const turn = gate; let free; gate = new Promise(r => (free = r)); await turn; setTimeout(free, remote() ? 1200 : 1150); const r = await fetch(proxyUrl() + path); if (!r.ok) { if (r.status === 429) PACE.now = Math.min(30e3, PACE.now * 1.6); throw Object.assign(new Error(r.status), { status: r.status }); } const next = +r.headers.get('X-Next'); if (next) PACE.min = Math.min(60, Math.max(4, next)) * 1000; PACE.now = PACE.now > PACE.min ? Math.max(PACE.min, PACE.now * .8) : PACE.min; const j = await r.json(), ac = j.ac || []; ac.stale = +(r.headers.get('X-Stale') || 0); ac.src = r.headers.get('X-Source') || ''; if (ac.src) S.src = ac.src; ac.at = typeof j.now === 'number' && j.now > 1e12 ? Math.min(Date.now(), j.now) : Date.now(); return ac; }
 let farAt = 0;
