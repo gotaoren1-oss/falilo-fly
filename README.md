@@ -142,3 +142,11 @@ GitHub מכבה הרצות מתוזמנות במאגר ציבורי אחרי 60 
 נתוני טיסה: [adsb.fi](https://adsb.fi) (שימוש אישי ולא מסחרי, חובת קרדיט) ו-[adsb.lol](https://adsb.lol) (ODbL). אזהרות: U.S. Department of State, GOV.UK (Open Government Licence), EASA. מזג אוויר: AviationWeather.gov. נתיבים: [adsbdb](https://www.adsbdb.com). תמונות: [ויקישיתוף (commons.wikimedia.org)](https://www.ויקישיתוף (commons.wikimedia.org)), עם קרדיט לצלם. מפה: [OpenFreeMap](https://openfreemap.org), © OpenMapTiles, © OpenStreetMap. גבולות: Natural Earth. ספריית מפה: MapLibre GL JS.
 
 </div>
+
+## תמונה צבאית
+
+- **בסיסים:** `data/bases.json`, 901 בסיסים מ-OurAirports (נחלת הכלל). רענון: `node scripts/bases.mjs`.
+- **איסוף:** כל מחזור מעדכן את `mil.json` (מסלולי 24 שעות, ביקורים בבסיסים, דפוסים) ואת `cross.json` (רעידות, אינטרנט, שיגורים, חדשות). לוויינים: `satellites.json`, פעם ביום.
+- **דופק בסיס וגשר אווירי** משווים לרגיל רק אחרי 7 ימי איסוף.
+- **הציון** הוא אינדיקציה, לא תחזית. משפחת סימנים אחת לבד מוגבלת ל-40 מתוך 100, ואזור בלי כיסוי לא מקבל ציון.
+- **לא כולל:** ספינות ושריפות (דורשים מפתחות חינמיים), NOTAM (אין מקור חינמי לחיבור), והתראות טלגרם על הציון.
