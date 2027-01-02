@@ -37,10 +37,22 @@ export function judge(zone, sigs, cov, now) {
   for (const s of live) { const c = { 'ודאי': 1, 'סביר': .85, 'חשוד': .5 }[s.conf] ?? .5, p = DOM[s.dom].cap * s.s * c; s.pts = Math.max(1, Math.round(p)); if (!best[s.dom] || p > best[s.dom]) best[s.dom] = p; }
   const doms = Object.keys(best).filter(d => DOM[d].counts && best[d] >= 2), raw = Math.min(100, Math.round(Object.values(best).reduce((a, b) => a + b, 0) * (1 + Math.max(0, doms.length - NEED) * .12)));
   const score = doms.length < NEED ? Math.min(raw, CAP) : raw, seen = DOMAINS.filter(d => d.counts && ['ok', 'learn'].includes(cov[d.id]?.[0])), blind = seen.length < NEED;
-  const [, label, level] = LEVELS.find(x => score >= x[0]);
+  // ציון נמוך אינו אישור שרגוע. יש סימן אחד או שניים: אומרים שיש. אין אף סימן: אומרים רק שלא נמצא במה שנבדק
+  const [, name, level] = LEVELS.find(x => score >= x[0]), label = level ? name : doms.length ? 'יש סימנים' : 'לא נמצאו סימנים';
   const scen = SCEN.map(c => { let m = 0, miss = 0; const hit = []; for (const d in c.w) { if (best[d]) { m += c.w[d] * Math.min(1, best[d] / DOM[d].cap * 1.25); hit.push(d); } else if (!['ok', 'learn'].includes(cov[d]?.[0])) miss += c.w[d]; } return { id: c.id, he: c.he, pct: Math.round(m * 100), hit, miss: Math.round(miss * 100) }; }).filter(c => c.hit.length >= 2 && c.pct >= 25).sort((a, b) => b.pct - a.pct).slice(0, 3);
   // מגבלה אחת נשארת תמיד: פחות משלושה תחומים נקלטים = אין ציון, ולא "רגוע"
   return { id: zone.id, he: zone.he, score: blind && !doms.length ? null : score, raw, label: blind && !doms.length ? 'חסר כיסוי' : label, level: blind && !doms.length ? 0 : level, doms, sig: live.sort((a, b) => b.pts - a.pts), cov, scen };
+}
+/**
+ * אירוע אזורי. מלחמה מתפזרת בין מדינות, ולכן כלל שלושת התחומים לכל מדינה לבדה עלול לפספס אותה.
+ * מזוהה כשאותו תחום חריג ב-3 מדינות לפחות, ועוד שני תחומים אחרים חריגים באזור באותן 24 שעות.
+ * החמרה רשמית של אזהרות מסע ב-3 מדינות ביממה מוצגת גם לבדה, כי היא הודעה רשמית ולא הסקה
+ */
+export function regional(zones, now) {
+  const by = {}; for (const z of zones) for (const s of z.sig) if (DOM[s.dom].counts && s.pts >= 5 && now - s.t < WINDOW) (by[s.dom] ??= new Map()).set(z.id, z.he);
+  const wide = Object.keys(by).filter(d => by[d].size >= 3).sort((a, b) => by[b].size - by[a].size), doms = Object.keys(by), off = new Set(zones.filter(z => z.sig.some(s => s.dom === 'gov' && s.conf === 'ודאי' && now - s.t < WINDOW)).map(z => z.he)), all = new Set(doms.flatMap(d => [...by[d].keys()]));
+  if (wide.length && doms.length >= NEED) return { kind: 'cross', level: 3, doms, n: all.size, zones: [...by[wide[0]].values()], off: off.size, text: `${doms.map(d => `${DOM[d].he} (${by[d].size})`).join(', ')}` };
+  return off.size >= 3 ? { kind: 'official', level: 2, doms: ['gov'], n: off.size, zones: [...off], off: off.size, text: `אזהרות מסע רשמיות הוחמרו ב-${off.size} מדינות` } : null;
 }
 /** התראה: רמה 2 ומעלה בשני מחזורים רצופים, פעם ב-12 שעות לאזור, ועד 3 ביממה. מה שנחסם נספר, לא נעלם */
 export function alerts(book, zones, now) {

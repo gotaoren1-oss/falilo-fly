@@ -157,5 +157,5 @@ GitHub מכבה הרצות מתוזמנות במאגר ציבורי אחרי 60 
 ## מודיעין והצלבה
 `scripts/intel.mjs` רץ אחרי כל איסוף (`.github/workflows/intel.yml`) ונשמר בענף `intel`, בנפרד מנתוני המטוסים. המנוע ב-`js/intel.js`: הציון עובר "שגרה" רק כששלושה תחומים שונים חריגים באותו אזור בתוך 24 שעות.
 מקורות בלי מפתח: ADS-B, GPSJam, FAA, EASA, NASA FIRMS, Sentinel-1 ו-2 (Planetary Computer), IODA, USGS, EMSC, GDACS, GDELT, Digitraffic (הים הבלטי), FRED, ECB.
-**אוניות במזרח התיכון:** מפתח חינמי מ-aisstream.io, ב-GitHub: Settings, Secrets and variables, Actions, New repository secret, בשם `AISSTREAM_KEY`. לא מכניסים מפתחות לקוד.
+**ים:** המפרץ וים סוף מ-hormuz.data-tracking.net (CC BY 4.0, בלי מפתח), תקיפות מ-UKMTO (Open Government Licence), וספירת ספינות במכ"ם Sentinel-1 ב-16 אזורים, גם כשהן לא משדרות. aisstream.io נסגר ב-31.12.2026 והוסר.
 כיול מחדש מול אירועי עבר: `node scripts/calibrate.mjs`. כבלים: TeleGeography, CC BY-NC-SA 3.0.

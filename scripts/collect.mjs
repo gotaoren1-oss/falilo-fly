@@ -109,9 +109,9 @@ export async function collect(dir) {
   }
   log.events = log.events.filter(e => now - e.t < 7 * 86400e3).slice(-400);
 
-  // אזהרות מסע ומרחב אווירי: פעם ב-3 שעות
+  // אזהרות מסע ומרחב אווירי: פעם בשעה
   const risk = await load('risk.json', { t: 0, countries: {}, changes: [] });
-  if (now - risk.t > 3 * HOUR) await advisories(risk, zones, now);
+  if (now - risk.t > 55 * 60e3) await advisories(risk, zones, now);
   await save('risk.json', risk); await save('routes.json', routes);
 
   // מזג אוויר לתעופה: פעם בחצי שעה

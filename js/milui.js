@@ -81,14 +81,14 @@ export function initMil(x) {
     D.now = { mil, up, loit, bridge, hot, form: formations(mil), gone: (D.M?.gone || []).filter(g => now - g.t < 3 * HOUR).reverse() };
     D.T = S.zones.map(z => tension(z, { now, air: S.air.zones.find(a => a.id === z.id), mil: up, loit, bridge, hot: hot.filter(h => h.level), risk: S.risk?.countries?.[z.iso], cross: D.X, storm: (S.sigmets || []).some(s => s.coords?.some(c => inZone(z, c.lat, c.lon))), covered: covered(z) })).sort((a, b) => (b.score ?? -1) - (a.score ?? -1));
     if (IN.fresh()) D.T = IN.zones();
-    const n = D.T.filter(t => t.level >= 2).length, bd = $('#mil-badge'); bd.textContent = n; bd.hidden = !n; bd.setAttribute('aria-label', `${n} אזורים במתיחות`);
+    IN.strip(); const n = D.T.filter(t => t.level >= 2).length + (IN.fresh() && IN.I.d.region ? 1 : 0), bd = $('#mil-badge'); bd.textContent = n; bd.hidden = !n; bd.setAttribute('aria-label', n === 1 ? 'התראה אחת' : `${n} התראות`);
   }
   const item = (k, a, b, c, at = '') => `<li><button type="button" class="mrow" ${at}><b>${a}</b>${c ? conf(c) : ''}<span>${b}</span></button></li>`;
   let sig = '';
   function render() {
     if ($('#panel').hidden || $('#pane-mil').hidden) return; const el = $('#mil-body'); if (!live()) { el.innerHTML = '<p class="empty">הניתוח הצבאי עובד על נתונים אמיתיים בלבד. צריך לצאת מההדמיה.</p>'; return; } const N = D.now; if (!N) return;
     const cnt = k => N.up.filter(p => role(p) === k).length, un = N.up.filter(p => !role(p)).length, noid = [...S.planes.values()].filter(p => !p.ground && !p.cs && !p.reg).length, t = D.T[0], X = D.X || {};
-    const line = [t?.level ? `${t.he}: ${t.label}, ${t.score} מתוך 100` : 'אין אזור במתיחות חריגה לפי הסימנים שנקלטים', N.loit.length && (N.loit.length === 1 ? 'מטוס אחד שוהה באזור קבוע' : `${N.loit.length} מטוסים שוהים באזור קבוע`), N.bridge.length && `ריכוז תובלה ב${baseName(D.ix.id.get(N.bridge[0].id))}`].filter(Boolean).join('. ');
+    const rg = IN.fresh() && IN.I.d.region, line = [rg ? `${rg.kind === 'official' ? 'אזהרות רשמיות הוחמרו' : 'אירוע אזורי חריג'} ב-${rg.n} מדינות` : t?.level ? `${t.he}: ${t.label}, ${t.score} מתוך 100` : 'לא נמצא אזור מעל הסף במה שנבדק', N.loit.length && (N.loit.length === 1 ? 'מטוס אחד שוהה באזור קבוע' : `${N.loit.length} מטוסים שוהים באזור קבוע`), N.bridge.length && `ריכוז תובלה ב${baseName(D.ix.id.get(N.bridge[0].id))}`].filter(Boolean).join('. ');
     const h = `<h3>מה קורה עכשיו</h3><p class="lead">${esc(line)}.</p>
     <div class="tiles">${[['תדלוק', cnt('tanker')], ['מודיעין', cnt('isr')], ['תובלה', cnt('lift')], ['קרב', cnt('fighter')], ['מסוקים', cnt('heli')], ['לא מאויש', cnt('drone')], ['תפקיד לא ידוע', un], ['בלי שם ורישום', noid]].map(([a, n]) => `<div><b>${nf(n)}</b><span>${a}</span></div>`).join('')}</div><p class="hint">מטוסים באוויר שמשדרים ונקלטו. מטוס שלא משדר אינו נראה.</p>
     ${IN.fresh() ? IN.html() : `<h3>ציון מתיחות לפי אזור</h3><p class="hint">מ-0 עד 100, לפי סימנים ממקורות שונים. זו אינדיקציה ולא תחזית למלחמה.${D.T.some(q => q.learning) ? ' המערכת עדיין לומדת מה רגיל, ולכן הציון זמני.' : ''}</p>

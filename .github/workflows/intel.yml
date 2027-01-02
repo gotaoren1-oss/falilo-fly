@@ -20,7 +20,6 @@ jobs:
           if git ls-remote --exit-code --heads origin intel >/dev/null; then git fetch --depth=1 origin intel && git archive FETCH_HEAD | tar -x -C out; fi
       - name: Collect and cross-check
         run: node scripts/intel.mjs in out
-        env: { AISSTREAM_KEY: '${{ secrets.AISSTREAM_KEY }}' }
       - name: Publish
         run: sh scripts/publish.sh out intel
         env: { GITHUB_TOKEN: '${{ github.token }}' }

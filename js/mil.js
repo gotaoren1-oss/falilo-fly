@@ -64,7 +64,7 @@ export function border(p, zones) {
   return best && { he: best.z.he, km: Math.round(best.d * 1.852 / 5) * 5, text: `עד כ-${Math.round(best.d * 1.852 / 5) * 5} ק"מ מגבול ${best.z.he}` };
 }
 /* ---------- ציון מתיחות לאזור ---------- */
-export const LEVELS = [[70, 'חריג', 3], [45, 'מתוח', 2], [25, 'ערנות', 1], [0, 'שגרה', 0]];
+export const LEVELS = [[70, 'חריג', 3], [45, 'מתוח', 2], [25, 'ערנות', 1], [0, 'מתחת לסף', 0]];
 /**
  * סימנים ממשפחות שונות, עם משקל, מקור וביטחון. משפחה אחת לבד לא עוברת "ערנות", כי אין לה אישור ממקור אחר.
  * זו אינדיקציה, לא תחזית. c: { air, mil, loit, bridge, hot, risk, cross, storm, covered, now }
