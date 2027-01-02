@@ -8,6 +8,7 @@ import { explain, isOff, axes, typical, line } from './explain.js';
 import { variants, workerVersion, observe, wanted, eventText, prepGeo, countryAt, alertOptions } from '../worker/worker.js';
 import { Sim } from './sim.js';
 import { initMil } from './milui.js';
+import { tail, pieces, fade } from './trails.js';
 import { flatMap, unwrapLine } from './flat.js';
 import { predict, mover, frameEvery, currentLeg, CAP, FRESH } from './motion.js';
 const VERSION = workerVersion(), OPTS = alertOptions();
@@ -253,28 +254,24 @@ const followPad = () => (innerWidth <= 800 ? { top: 50, bottom: innerHeight * .4
 function drawLines() {
   if (!src('trails')) return;
   const T = S.mode === 'sim' ? S.sim.t : Date.now(), out = [], us = [], pin = S.axisSel !== null && S.axes[S.axisSel];
-  const holes = [];
   for (const p of shown) {
     const sel = p.hex === S.sel, dev = S.cmp.dev.has(p.hex); if (!(sel || L.trails || dev || maxLevel(p.hex) >= 2)) continue;
-    const t = sel ? track(p).pts : S.trails[p.hex]; if (!t?.length) continue;
+    // שובל קצר ודוהה שמסתיים במטוס. מטוס שלא נקלט לאחרונה זז לפי הערכה, והשובל שלו היה נשאר מנותק מאחור, ולכן נמחק
+    const head = [p.t, p.lat, p.lon, p.alt, p.trk, dev || undefined], MAX = 45 * 60e3; if (!sel && T - p.t > 3 * 60e3) continue;
+    const all = sel ? track(p).pts : S.trails[p.hex]; if (!all?.length) continue; const full = [...all.filter(q => q[0] < p.t), head], parts = sel ? pieces(full) : [tail(full, { max: MAX })], span = sel ? Math.max(MAX, p.t - full[0][0]) : MAX;
     // ירוק כל עוד הטיסה בנתיב הרגיל שלה, אדום מהנקודה שבה יצאה ממנו, לבן כשאין למה להשוות
     const past = pastFlights(S.routes, p.cs, T), known = past.length >= 3, base = known ? COL.normal : p.kind === 'mil' ? COL.mil : isIsr(p) ? COL.isr : COL.other;
-    let run = [], off = null; const flush = () => { if (run.length > 1 && (off || sel || L.trails || !known)) out.push({ type: 'Feature', geometry: { type: 'LineString', coordinates: run }, properties: { hex: p.hex, c: off ? COL.changed : base, w: sel ? 4 : off ? 3 : 1.6, o: S.sel && !sel ? .35 : off || sel ? 1 : .6 } }); };
-    let pq = null;
-    for (const q of [...t, [p.t, p.lat, p.lon, p.alt, p.trk, dev || undefined]]) { const o = known && isOff(q, past);
-      // קטע ארוך בלי קליטה: לא יודעים איפה עבר, ולכן הוא מצויר מקווקו
-      if (pq && q[0] - pq[0] > 20 * 60e3 && dist(pq[1], pq[2], q[1], q[2]) > 120) { flush(); run = []; off = null; if (sel) holes.push([pq, q]); } pq = q; if (off !== null && o !== off) { run.push([q[2], q[1]]); flush(); run = [run.at(-1)]; } else run.push([run.length ? unwrap(run.at(-1)[0], q[2]) : q[2], q[1]]); off = o; }
-    flush();
+    let run = [], off = null, age = 0; const flush = () => { if (run.length > 1 && (off || sel || L.trails || !known)) out.push({ type: 'Feature', geometry: { type: 'LineString', coordinates: run }, properties: { hex: p.hex, c: off ? COL.changed : base, w: sel ? 4 : off ? 3 : 1.6, o: sel ? Math.max(.35, fade(age, span, 1)) : fade(age, span, S.sel ? .35 : off ? 1 : .7) } }); };
+    for (const part of parts) { run = []; off = null; let from = part[0]?.[0]; for (const q of part) { const o = known && isOff(q, past), xy = [run.length ? unwrap(run.at(-1)[0], q[2]) : q[2], q[1]]; run.push(xy); age = p.t - q[0]; if (off !== null && (o !== off || q[0] - from > span / 9)) { flush(); run = [xy]; from = q[0]; } off = o; } flush(); }
   }
   const p = selected(), f = p && typical(pastFlights(S.routes, p.cs, T));
   if (L.axes) S.axes.forEach((g, i) => us.push({ type: 'Feature', geometry: { type: 'LineString', coordinates: line(g.f) }, properties: { a: i, w: Math.min(6, 1.6 + Math.sqrt(g.hex.length) * .7) + (pin === g ? 1.5 : 0), o: pin ? (pin === g ? 1 : .2) : p ? .2 : .8 } }));
   if (f) us.push({ type: 'Feature', geometry: { type: 'LineString', coordinates: line(f) }, properties: { hex: p.hex, w: 4, o: 1 } });
   src('trails').setData(fc(out)); src('usual').setData(fc(us));
-  // מוצא ויעד: הקטע שלא נקלט ומה שנשאר עד היעד מצוירים מקווקו, כי הם משוערים
+  // מקווקו: רק מה שנשאר עד היעד. קטע שלא נקלט בדרך לא מצויר בכלל
   const est = [], ends = [];
-  for (const [a, b] of holes) est.push({ type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: smooth(greatCircle(a[1], a[2], b[1], b[2])) } });
   if (p) { const k = track(p), r = goodRoute(p), a = k.pts[0], gc = (a, b, c, d) => est.push({ type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: smooth(greatCircle(a, b, c, d)) } }), end = (o, l) => ends.push({ type: 'Feature', properties: { l }, geometry: { type: 'Point', coordinates: [o.lon, o.lat] } });
-    if (r) { if (a && dist(r.a.lat, r.a.lon, a[1], a[2]) > 25) gc(r.a.lat, r.a.lon, a[1], a[2]); if (dist(p.lat, p.lon, r.b.lat, r.b.lon) > 15) gc(p.lat, p.lon, r.b.lat, r.b.lon); end(r.a, r.a.code); end(r.b, r.b.code); }
+    if (r) { if (dist(p.lat, p.lon, r.b.lat, r.b.lon) > 15) gc(p.lat, p.lon, r.b.lat, r.b.lon); end(r.a, r.a.code); end(r.b, r.b.code); }
     else if (a && k.from === 'takeoff') end({ lon: a[2], lat: a[1] }, 'המראה'); }
   src('sel').setData(fc(est)); src('ends').setData(fc(ends));
 }
@@ -315,7 +312,7 @@ function drawLayers() {
     + (S.mode === 'live' && snapN() ? `<div>${dot('#ffffff8c')}חיוור עם ≈: מיקום משוער, לא חי</div>` : '') + (S.mode === 'sim' ? `<div>${dot('#ffffff59')}באזור בלי מקלטים</div>` : !S.axes.length && L.axes ? '<div>הנתיבים הירוקים יופיעו אחרי 3 טיסות קודמות באותו מספר</div>' : '')
     + (L.diff ? g.cells.length || g.days >= 7 ? `<div>${sq(COL.more)}יותר תנועה מהרגיל ${sq(COL.less)}פחות</div>` : `<div>צפיפות: נלמדו ${g.days || 0} מתוך 7 ימים</div>` : '')
     + (L.risk ? '<div><i style="background:#4f8f8a"></i>שגרה <i style="background:#d9b860"></i>זהירות <i style="background:#e08a4a"></i>לשקול מחדש <i style="background:#d6455f"></i>לא לנסוע</div>' : '')
-    + (L.gps ? `<div>${sq(COL.jam)}שיעור מטוסים עם דיוק GPS ירוד</div>` : '') + (L.cover ? `<div>${sq('#0a0f16')}כהה: אין קליטה, לא שמיים ריקים</div>` : '') + (L.sats ? `<div>${dot('#9be7ff')}לוויין צילום ומיפוי ${dot('#8f9bff')}צבאי ${dot('#fff')}תחנת חלל</div>` : '') + (L.quakes ? `<div>${dot('#c9a27a')}רעידת אדמה, 24 שעות</div>` : '') + (L.fires ? `<div>${dot('#ff6a3d')}מוקד חום חדש ${dot('#b98a5a')}שריפת שדה</div>` : '') + (L.alarms ? `<div>${dot('#ff5d6c', '#ffd9a0')}אזור עם אזעקות, 24 שעות. באיחור, לא להתרעה</div>` : '') + (L.bolts ? `<div>${sq('#fef9bd')}ברקים, 10 הדקות האחרונות. EUMETSAT</div>` : '') + (L.airspace ? `<div>${sq('#ff5d6c')}איסור טיסה ${sq('#ffb454')}אזהרה</div>` : '') + (L.ships ? `<div>${dot('#0c1a2b', '#5fd0c5')}ספינה בלי מיקום חדש ${dot('#5fd0c5')}שוהה ליד כבל ${dot('#ff5d6c', '#fff')}תקיפה או תקרית, 7 ימים</div>` : '');
+    + (L.gps ? `<div>${sq(COL.jam)}שיעור מטוסים עם דיוק GPS ירוד</div>` : '') + (L.cover ? `<div>${sq('#0a0f16')}כהה: אין קליטה, לא שמיים ריקים</div>` : '') + (L.sats ? `<div>${dot('#9be7ff')}לוויין צילום ומיפוי ${dot('#8f9bff')}צבאי ${dot('#fff')}תחנת חלל</div>` : '') + (L.quakes ? `<div>${dot('#c9a27a')}רעידת אדמה, 24 שעות</div>` : '') + (L.fires ? `<div>${dot('#ff6a3d')}מוקד חום חדש ${dot('#b98a5a')}שריפת שדה</div>` : '') + (L.alarms ? `<div>${dot('#ff5d6c', '#ffd9a0')}אזור עם אזעקות, 24 שעות. באיחור, לא להתרעה</div>` : '') + (L.bolts ? `<div>${sq('#fef9bd')}ברקים, 10 הדקות האחרונות. EUMETSAT</div>` : '') + (L.airspace ? `<div>${sq('#ff5d6c')}איסור טיסה ${sq('#ffb454')}אזהרה</div>` : '') + (L.ships ? `<div>${sq('#5fd0c5')}ספינה מפליגה ${sq('#7f97a8')}עוגנת או בלי מיקום חדש ${sq('#ffb454')}חריגה</div><div>${dot('#ff5d6c', '#fff')}תקיפה או תקרית, 7 ימים</div>` : '');
   $('#lg-more').ontoggle = e => { legendOpen = e.target.open; }; mil?.draw(); mil?.tickSat();
 }
 
