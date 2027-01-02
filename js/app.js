@@ -1,6 +1,6 @@
 import cfg from './config.js';
 import { dist, greatCircle, crossTrack, project, prepZones } from './geo.js';
-import { normalize, unpack, KINDS, role, ROLES, bulk } from './aircraft.js';
+import { normalize, unpack, KINDS, role, ROLES, bulk, SRC_HE } from './aircraft.js';
 import { gpsBad, measure, assessZones, gridDiff, inspect, compareRoutes, mergeRoutes, pastFlights, devText } from './detect.js';
 import { countryRisk, LEVELS } from './risk.js';
 import { heOf } from './country.js';
@@ -39,7 +39,7 @@ const hhmm = t => new Date(t).toLocaleTimeString('he-IL', { hour: '2-digit', min
 const ago = ms => { const m = Math.round(ms / 60e3); return m < 1 ? 'עכשיו' : m === 1 ? 'לפני דקה' : m < 90 ? `לפני ${m} דקות` : `לפני ${Math.round(m / 60)} שעות`; };
 
 const S = { mode: 'snap', planes: new Map(), trails: {}, flags: new Map(), runs: [], grid: null, events: [], risk: null, routes: {}, cmp: { dev: new Map(), avoid: {}, via: {}, checked: 0 }, axes: [], axisSel: null, sigmets: [], bot: undefined, follow: false, trace: new Map(), saved: new Map(), snapT: 0, air: { zones: [] }, sel: null, sim: null, zones: [], err: '', liveErr: '', partial: false, route: new Map(), lastLive: 0, prevLevels: null };
-const L = { axes: true, diff: false, gps: false, zones: true, trails: false, risk: false, focus: false, bases: true, cover: false, quakes: false, sats: false, fires: false, airspace: false, ships: false }; let mil = null;
+const L = { axes: true, diff: false, gps: false, zones: true, trails: false, risk: false, focus: false, bases: true, cover: false, quakes: false, sats: false, fires: false, airspace: false, ships: false, alarms: false, bolts: false }; let mil = null;
 const UI = { country: 1, city: 1, plane: 1, ...(() => { try { return JSON.parse(store.get('sw-ui') || '{}'); } catch { return {}; } })() };
 const F = { q: '', kinds: new Set(Object.keys(KINDS)) };
 const proxyUrl = () => (store.get('sw-proxy') || (LOCAL ? '/api' : cfg.proxy) || '').replace(/\/$/, '');
@@ -315,7 +315,7 @@ function drawLayers() {
     + (S.mode === 'live' && snapN() ? `<div>${dot('#ffffff8c')}חיוור עם ≈: מיקום משוער, לא חי</div>` : '') + (S.mode === 'sim' ? `<div>${dot('#ffffff59')}באזור בלי מקלטים</div>` : !S.axes.length && L.axes ? '<div>הנתיבים הירוקים יופיעו אחרי 3 טיסות קודמות באותו מספר</div>' : '')
     + (L.diff ? g.cells.length || g.days >= 7 ? `<div>${sq(COL.more)}יותר תנועה מהרגיל ${sq(COL.less)}פחות</div>` : `<div>צפיפות: נלמדו ${g.days || 0} מתוך 7 ימים</div>` : '')
     + (L.risk ? '<div><i style="background:#4f8f8a"></i>שגרה <i style="background:#d9b860"></i>זהירות <i style="background:#e08a4a"></i>לשקול מחדש <i style="background:#d6455f"></i>לא לנסוע</div>' : '')
-    + (L.gps ? `<div>${sq(COL.jam)}שיעור מטוסים עם דיוק GPS ירוד</div>` : '') + (L.cover ? `<div>${sq('#0a0f16')}כהה: אין קליטה, לא שמיים ריקים</div>` : '') + (L.sats ? `<div>${dot('#9be7ff')}לוויין צילום ומיפוי ${dot('#8f9bff')}צבאי ${dot('#fff')}תחנת חלל</div>` : '') + (L.quakes ? `<div>${dot('#c9a27a')}רעידת אדמה, 24 שעות</div>` : '') + (L.fires ? `<div>${dot('#ff6a3d')}מוקד חום חדש ${dot('#b98a5a')}שריפת שדה</div>` : '') + (L.airspace ? `<div>${sq('#ff5d6c')}איסור טיסה ${sq('#ffb454')}אזהרה</div>` : '') + (L.ships ? `<div>${dot('#0c1a2b', '#5fd0c5')}ספינה בלי מיקום חדש ${dot('#5fd0c5')}שוהה ליד כבל ${dot('#ff5d6c', '#fff')}תקיפה או תקרית, 7 ימים</div>` : '');
+    + (L.gps ? `<div>${sq(COL.jam)}שיעור מטוסים עם דיוק GPS ירוד</div>` : '') + (L.cover ? `<div>${sq('#0a0f16')}כהה: אין קליטה, לא שמיים ריקים</div>` : '') + (L.sats ? `<div>${dot('#9be7ff')}לוויין צילום ומיפוי ${dot('#8f9bff')}צבאי ${dot('#fff')}תחנת חלל</div>` : '') + (L.quakes ? `<div>${dot('#c9a27a')}רעידת אדמה, 24 שעות</div>` : '') + (L.fires ? `<div>${dot('#ff6a3d')}מוקד חום חדש ${dot('#b98a5a')}שריפת שדה</div>` : '') + (L.alarms ? `<div>${dot('#ff5d6c', '#ffd9a0')}אזור עם אזעקות, 24 שעות. באיחור, לא להתרעה</div>` : '') + (L.bolts ? `<div>${sq('#fef9bd')}ברקים, 10 הדקות האחרונות. EUMETSAT</div>` : '') + (L.airspace ? `<div>${sq('#ff5d6c')}איסור טיסה ${sq('#ffb454')}אזהרה</div>` : '') + (L.ships ? `<div>${dot('#0c1a2b', '#5fd0c5')}ספינה בלי מיקום חדש ${dot('#5fd0c5')}שוהה ליד כבל ${dot('#ff5d6c', '#fff')}תקיפה או תקרית, 7 ימים</div>` : '');
   $('#lg-more').ontoggle = e => { legendOpen = e.target.open; }; mil?.draw(); mil?.tickSat();
 }
 
@@ -525,7 +525,7 @@ function card() {
   <p class="sub">${esc([p.desc || p.type, KINDS[p.kind] + (role(p) ? ` (${ROLES[role(p)]})` : ''), p.country].filter(Boolean).join(', '))}</p>${ev.map(e => `<p class="why l${e.level}">${esc(e.text)}</p>`).join('')}
   ${S.mode !== 'sim' && (p.snap || Date.now() - p.t > FRESH) && !p.ground ? `<p class="est">${Date.now() - p.t > CAP ? `הנתון ישן, מ-${hhmm(p.t)}. המטוס כבר לא זז במפה, כי אי אפשר להעריך איפה הוא.` : `מיקום משוער: נקלט ${ago(Date.now() - p.t)}, ומצויר לפי המהירות והכיוון.`}</p>` : ''}
   ${mil?.extra(p) || ''}${legHtml(p)}
-  <table class="data"><tbody>${row('גובה', p.ground ? 'על הקרקע' : p.alt === null ? no : `${nf(p.alt * M)} מ׳`, p.ground || p.alt === null ? '' : `${nf(p.alt)} רגל`)}${row('מהירות', p.gs === null ? no : `${nf(p.gs * KMH)} קמ"ש`, p.gs === null ? '' : `${nf(p.gs)} קשר`)}${row('מצב', p.ground ? 'על הקרקע' : vr, '', 1)}${row('כיוון', p.trk === null ? no : nf(p.trk) + '°')}${row('מעל', esc(countryAt(geo(), p.lat, p.lon) || 'ים'), '', 1)}${row('רישום', esc(p.reg || no))}${row('GPS', !p.adsb || p.nacp === null ? no : gpsBad(p) ? 'משובש' : 'תקין', '', 1)}${row('נקלט', S.mode === 'sim' ? 'הדמיה' : hhmm(p.t), p.snap ? 'נתון שמור' : '')}</tbody></table>
+  <table class="data"><tbody>${row('גובה', p.ground ? 'על הקרקע' : p.alt === null ? no : `${nf(p.alt * M)} מ׳`, p.ground || p.alt === null ? '' : `${nf(p.alt)} רגל`)}${row('מהירות', p.gs === null ? no : `${nf(p.gs * KMH)} קמ"ש`, p.gs === null ? '' : `${nf(p.gs)} קשר`)}${row('מצב', p.ground ? 'על הקרקע' : vr, '', 1)}${row('כיוון', p.trk === null ? no : nf(p.trk) + '°')}${row('מעל', esc(countryAt(geo(), p.lat, p.lon) || 'ים'), '', 1)}${row('רישום', esc(p.reg || no))}${row('GPS', !p.adsb || p.nacp === null ? no : gpsBad(p) ? 'משובש' : 'תקין', '', 1)}${p.src ? row('מיקום', p.src, esc(SRC_HE[p.src][0])) : ''}${row('נקלט', S.mode === 'sim' ? 'הדמיה' : hhmm(p.t), p.snap ? 'נתון שמור' : '')}</tbody></table>
   <div class="acts"><button type="button" class="act ${S.follow ? 'on' : ''}" id="follow" aria-pressed="${S.follow}">${S.follow ? 'עוקב, לחיצה לעצירה' : 'מעקב במפה'}</button><button type="button" class="act" id="fit">כל המסלול</button></div>
   <details class="up${W.has(p.hex) ? ' on' : ''}" id="up" data-keep></details>
   ${whyHtml(p)}<div id="photo" data-keep></div>`);

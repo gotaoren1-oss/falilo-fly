@@ -3,6 +3,7 @@
 const HOUR = 3600e3, DAY = 86400e3;
 // counts: האם התחום נספר כאחד משלושת התחומים. חדשות ושוק הם הצלבה בלבד. cap: התרומה המרבית לציון
 export const DOMAINS = [
+  { id: 'alert', he: 'אזעקות', cap: 24, counts: true },
   { id: 'gps', he: 'שיבוש GPS', cap: 18, counts: true }, { id: 'civil', he: 'הימנעות אזרחית', cap: 24, counts: true }, { id: 'airspace', he: 'סגירת מרחב', cap: 18, counts: true },
   { id: 'mil', he: 'דפוס צבאי', cap: 20, counts: true }, { id: 'sea', he: 'ים ואוניות', cap: 14, counts: true }, { id: 'fire', he: 'שריפות ופיצוצים', cap: 12, counts: true },
   { id: 'ground', he: 'שינוי קרקע', cap: 12, counts: true }, { id: 'net', he: 'אינטרנט', cap: 14, counts: true }, { id: 'quake', he: 'רעידות', cap: 5, counts: true },
@@ -14,7 +15,7 @@ export const NEED = 3, WINDOW = 24 * HOUR, CAP = 24, BUDGET = 3, COOL = 12 * HOU
 // כמה כל תחום תורם לתרחיש. הסכום של כל תרחיש הוא 1
 export const SCEN = [
   { id: 'build', he: 'בניין כוח', w: { mil: .5, airspace: .15, ground: .15, sea: .1, gov: .1 } },
-  { id: 'strike', he: 'תקיפה קרובה', w: { airspace: .25, civil: .25, mil: .2, gps: .15, gov: .15 } },
+  { id: 'strike', he: 'תקיפה קרובה', w: { alert: .25, airspace: .2, civil: .2, mil: .15, gps: .1, gov: .1 } },
   { id: 'evac', he: 'פינוי', w: { gov: .45, civil: .35, airspace: .2 } },
   { id: 'naval', he: 'הסלמה ימית', w: { sea: .55, mil: .2, gps: .15, market: .1 } },
   { id: 'ew', he: 'שיבוש אלקטרוני', w: { gps: .55, net: .3, sea: .15 } },
@@ -38,7 +39,7 @@ export function judge(zone, sigs, cov, now) {
   const doms = Object.keys(best).filter(d => DOM[d].counts && best[d] >= 2), raw = Math.min(100, Math.round(Object.values(best).reduce((a, b) => a + b, 0) * (1 + Math.max(0, doms.length - NEED) * .12)));
   const score = doms.length < NEED ? Math.min(raw, CAP) : raw, seen = DOMAINS.filter(d => d.counts && ['ok', 'learn'].includes(cov[d.id]?.[0])), blind = seen.length < NEED;
   // ציון נמוך אינו אישור שרגוע. יש סימן אחד או שניים: אומרים שיש. אין אף סימן: אומרים רק שלא נמצא במה שנבדק
-  const [, name, level] = LEVELS.find(x => score >= x[0]), label = level ? name : doms.length ? 'יש סימנים' : 'לא נמצאו סימנים';
+  const [, name, lv] = LEVELS.find(x => score >= x[0]), siren = !!best.alert, level = siren ? Math.max(2, lv) : lv, label = siren ? 'אזעקות' : lv ? name : doms.length ? 'יש סימנים' : 'לא נמצאו סימנים'; // אזעקה היא הודעה רשמית: הרמה עולה גם בלי שלושה תחומים, והציון לא משתנה
   const scen = SCEN.map(c => { let m = 0, miss = 0; const hit = []; for (const d in c.w) { if (best[d]) { m += c.w[d] * Math.min(1, best[d] / DOM[d].cap * 1.25); hit.push(d); } else if (!['ok', 'learn'].includes(cov[d]?.[0])) miss += c.w[d]; } return { id: c.id, he: c.he, pct: Math.round(m * 100), hit, miss: Math.round(miss * 100) }; }).filter(c => c.hit.length >= 2 && c.pct >= 25).sort((a, b) => b.pct - a.pct).slice(0, 3);
   // מגבלה אחת נשארת תמיד: פחות משלושה תחומים נקלטים = אין ציון, ולא "רגוע"
   return { id: zone.id, he: zone.he, score: blind && !doms.length ? null : score, raw, label: blind && !doms.length ? 'חסר כיסוי' : label, level: blind && !doms.length ? 0 : level, doms, sig: live.sort((a, b) => b.pts - a.pts), cov, scen };

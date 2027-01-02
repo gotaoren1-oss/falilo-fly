@@ -39,17 +39,23 @@ export function normalize(a, now = Date.now()) {
     gs: num(a.gs), trk: num(a.track) ?? num(a.true_heading), vr: num(a.baro_rate) ?? num(a.geom_rate),
     sq: String(a.squawk || ''), em: a.emergency && a.emergency !== 'none' ? String(a.emergency) : '',
     mil: !!((a.dbFlags || 0) & 1), cat: a.category || '', nic: num(a.nic), nacp: num(a.nac_p),
-    adsb: /^adsb/.test(a.type || ''), t: now - 1000 * (num(a.seen_pos) ?? 0),
+    adsb: /^adsb/.test(a.type || ''), src: SRC.find(([r]) => r.test(a.type || ''))?.[1] || '', t: now - 1000 * (num(a.seen_pos) ?? 0),
   };
   p.kind = classify(p);
   p.country = countryOf(p.hex);
   return p;
 }
-const F = ['hex', 'cs', 'reg', 'type', 'desc', 'lat', 'lon', 'ground', 'alt', 'gs', 'trk', 'vr', 'sq', 'em', 'mil', 'cat', 'nic', 'nacp', 'adsb', 't', 'kind'];
+// איך ידוע המיקום. MLAT: המטוס לא שידר מיקום, וארבעה מקלטים לפחות חישבו אותו מהפרשי זמן ההגעה
+const SRC = [[/^adsb/, 'ADS-B'], [/^mlat/, 'MLAT'], [/^tisb|^adsr/, 'TIS-B'], [/^adsc/, 'ADS-C'], [/^mode_s/, 'Mode S']];
+export const SRC_HE = { 'ADS-B': ['המטוס משדר את מיקומו', 'ודאי'], MLAT: ['מחושב מכמה מקלטים, המטוס לא משדר מיקום', 'סביר'], 'TIS-B': ['שודר מתחנת קרקע', 'סביר'], 'ADS-C': ['דיווח דרך לוויין, בהפרשים של דקות', 'סביר'], 'Mode S': ['שידור חלקי, מקור המיקום לא ידוע', 'חשוד'] };
+/** מטוס ממשלתי לפי רישום או אות קריאה ידועים. מחזיר מדינה בלבד, בלי זיהוי נוסעים */
+const GOV = [[/^(SAM|VENUS|AF[12]$|EXEC)\d*/, /^$/, /^(VC25|C32|C40)/, 'ארצות הברית'], [/^$/, /^4X-ISR/, null, 'ישראל'], [/^(KRF|RRF)\d/, /^ZZ336/, null, 'בריטניה'], [/^(CTM|COTAM)\d/, /^F-RAR/, null, 'צרפת'], [/^$/, /^1[0-6]\+\d\d/, null, 'גרמניה'], [/^(TRK|TUR)\d?$/, /^TC-(TRK|TUR|CAN|ATA|ANA|GAP)$/, null, 'טורקיה'], [/^$/, /^HZ-(HM|HMS|AS99)/, null, 'ערב הסעודית'], [/^(UAF1|DUB\d)/, /^A6-(PF|HRM|MMM|DFR|HEH|AUH|ALN|COM|SHJ)/, null, 'איחוד האמירויות'], [/^QAF\d/, /^A7-(HH|HBJ|HJ|MBK|MHH|AAG)/, null, 'קטאר'], [/^KUG/, /^9K-G[A-D][A-E]$/, null, 'כווית'], [/^(BAH|KHA)\d/, /^A9C-(HMK|HAK|HWR|BRN|BAH|BRF)/, null, 'בחריין'], [/^(RJZ|JYH)/, /^(VQ-BNZ|VQ-BMZ|JY-HKJ)/, null, 'ירדן'], [/^$/, /^A4O-(OMN|HMS|SO|AD|AE|AJ)$/, null, 'עומאן'], [/^$/, /^SU-(GGG|EGY|BGM|BGU|BGV)/, null, 'מצרים'], [/^(IRAN0|IRI)\d/, /^EP-(IGA|IGD|IGC|AGA|AGB|AJA|AJC)/, null, 'איראן'], [/^RSD\d/, null, null, 'רוסיה'], [/^IAM\d/, null, /^(A319|F900|FA50)/, 'איטליה']];
+export const govOf = p => GOV.find(([c, r, t]) => (t ? t.test(p.type) && (c.test(p.cs) || p.mil) : (p.cs && c.test(p.cs)) || (r && p.reg && r.test(p.reg))))?.[3] || '';
+const F = ['hex', 'cs', 'reg', 'type', 'desc', 'lat', 'lon', 'ground', 'alt', 'gs', 'trk', 'vr', 'sq', 'em', 'mil', 'cat', 'nic', 'nacp', 'adsb', 't', 'kind', 'src']; // שדה חדש נוסף תמיד בסוף, כי הקבצים השמורים לפי מקום
 export const pack = p => F.map(k => { const v = p[k]; return typeof v === 'boolean' ? +v : k === 'lat' || k === 'lon' ? +v.toFixed(4) : typeof v === 'number' ? Math.round(v) : v; });
 export function unpack(r) {
   const p = {}; F.forEach((k, i) => (p[k] = r[i]));
-  p.ground = !!p.ground; p.mil = !!p.mil; p.adsb = !!p.adsb; p.country = countryOf(p.hex);
+  p.ground = !!p.ground; p.mil = !!p.mil; p.adsb = !!p.adsb; p.src ||= p.adsb ? 'ADS-B' : ''; p.country = countryOf(p.hex);
   return p;
 }
 // הקצאות כתובות ICAO 24 סיביות (חלקי: המדינות הנפוצות)

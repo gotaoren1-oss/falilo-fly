@@ -79,7 +79,7 @@ export function flatMap(el, { center, zoom, minZoom, borders, shapes, labels }) 
   const trace = (pts, i, close) => { g.beginPath(); for (const ring of pts) { ring.forEach((q, n) => (n ? g.lineTo(px(q[0] + i), py(q[1])) : g.moveTo(px(q[0] + i), py(q[1])))); if (close) g.closePath(); } };
   function paintLayer(l) {
     if (!shownAt(l)) return; if (l.type === 'anchor') { if (l.id === 'country') names(); return; } if (l.id.startsWith('fb-')) return;
-    const src = sources[l.source]; if (!src) return; const F = l.fn, c = { z }, val = (k, d) => { const v = F[k]?.(c); return v === undefined || v === null ? d : v; }; let list = src.list;
+    const src = sources[l.source]; if (!src) return; if (l.type === 'raster') { if (src.im) { g.globalAlpha = l.paint['raster-opacity'] ?? 1; const [a, b, c, d] = src.box; for (const i of copies(a, c)) g.drawImage(src.im, px(a + i), py(b), (c - a) * scale(), (d - b) * scale()); g.globalAlpha = 1; } return; } const F = l.fn, c = { z }, val = (k, d) => { const v = F[k]?.(c); return v === undefined || v === null ? d : v; }; let list = src.list;
     if (F['symbol-sort-key'] || F['circle-sort-key']) { const key = F['symbol-sort-key'] || F['circle-sort-key']; list = list.map(f => { c.p = f.p; return [key(c), f]; }).sort((a, b) => a[0] - b[0]).map(q => q[1]); }
     for (const f of list) {
       c.p = f.p; c.g = f.type; c.s = states[l.source]?.[f.id]; if (F.filter && !F.filter(c)) continue; if (py(f.y1) < -60 || py(f.y0) > H + 60) continue;
@@ -141,7 +141,7 @@ export function flatMap(el, { center, zoom, minZoom, borders, shapes, labels }) 
   const setFn = (l, k, v) => { if (v === undefined) delete l.fn[k]; else l.fn[k] = compile(v); };
   const api = { cost: 0 }, map = {
     flat: api, loaded: () => land.length > 0, on, once: (e, f) => { if (e === 'style.load') return void setTimeout(f); const h = { e, f: d => { hs.splice(hs.indexOf(h), 1); f(d); } }; hs.push(h); },
-    addSource: (id, o) => { sources[id] = { list: prep(o.data), setData(d) { this.list = prep(d); later(); } }; }, getSource: id => sources[id], getLayer: id => layer(id),
+    addSource: (id, o) => { if (o.type === 'image') { const s = sources[id] = { list: [], updateImage({ url, coordinates: c }) { const im = new Image(); im.crossOrigin = 'anonymous'; im.onload = () => { s.im = im; s.box = [mx(c[0][0]), my(c[0][1]), mx(c[2][0]), my(c[2][1])]; later(); }; im.src = url; } }; s.updateImage(o); return; } sources[id] = { list: prep(o.data), setData(d) { this.list = prep(d); later(); } }; }, getSource: id => sources[id], getLayer: id => layer(id),
     addLayer(d, before) { const l = { ...d, layout: { ...d.layout }, paint: { ...d.paint }, fn: {} }; for (const q of [l.layout, l.paint]) for (const k in q) setFn(l, k, q[k]); if (d.filter) setFn(l, 'filter', d.filter); const i = before ? order.findIndex(q => q.id === before) : -1; i < 0 ? order.push(l) : order.splice(i, 0, l); later(); },
     setLayoutProperty(id, k, v) { const l = layer(id); if (l) { l.layout[k] = v; setFn(l, k, v); later(); } }, setPaintProperty(id, k, v) { const l = layer(id); if (l) { l.paint[k] = v; setFn(l, k, v); later(); } },
     setFeatureState({ source, id }, s) { const m = (states[source] ??= {}); m[id] = { ...m[id], ...s }; later(); },

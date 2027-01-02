@@ -159,3 +159,6 @@ GitHub מכבה הרצות מתוזמנות במאגר ציבורי אחרי 60 
 מקורות בלי מפתח: ADS-B, GPSJam, FAA, EASA, NASA FIRMS, Sentinel-1 ו-2 (Planetary Computer), IODA, USGS, EMSC, GDACS, GDELT, Digitraffic (הים הבלטי), FRED, ECB.
 **ים:** המפרץ וים סוף מ-hormuz.data-tracking.net (CC BY 4.0, בלי מפתח), תקיפות מ-UKMTO (Open Government Licence), וספירת ספינות במכ"ם Sentinel-1 ב-16 אזורים, גם כשהן לא משדרות. aisstream.io נסגר ב-31.12.2026 והוסר.
 כיול מחדש מול אירועי עבר: `node scripts/calibrate.mjs`. כבלים: TeleGeography, CC BY-NC-SA 3.0.
+
+**נוספו 2.1.2027:** היסטוריית אזעקות (צבע אדום, באיחור, לא להתרעה), חום ממטאוסט כל 10 דקות לפי מדינה בלבד, ברקים (EUMETSAT MTG), מזג אוויר ואבק (Open-Meteo), תאורת ירח, מקור מיקום ADS-B או MLAT, ספירת מטוסי ממשלה לפי מדינה, וסנקציות (OpenSanctions, CC BY-NC).
+**לא נבנו:** ACARS ורדיו HF (יירוט תקשורת), תנועת כבישים ליד בסיסים, תדר רשת החשמל (אין מקור פומבי לישראל), ואומדן מקום שיגור (אין נתון שתומך בו).
